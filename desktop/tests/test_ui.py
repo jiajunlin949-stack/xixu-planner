@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import struct
 import sys
 import unittest
 from datetime import timedelta
@@ -16,6 +17,7 @@ if sys.platform != "win32":
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
@@ -333,11 +335,42 @@ class InteractionTests(unittest.TestCase):
         self.assertEqual(brand.logo.toImage(), helper.logo.toImage())
         self.assertIn("Sparkles", Ink.paths)
 
+    def _icon_frames(self, data):
+        self.assertEqual(struct.unpack_from("<HHH", data), (0, 1, len(AppIcon.SIZES)))
+        offset = 6 + 16 * len(AppIcon.SIZES)
+        for i, size in enumerate(AppIcon.SIZES):
+            w, h, colors, reserved, planes, depth, length, pos = struct.unpack_from(
+                "<4B2H2I", data, 6 + 16 * i
+            )
+            self.assertEqual((w or 256, h or 256), (size, size))
+            self.assertEqual((colors, reserved, planes, depth, pos), (0, 0, 1, 32, offset))
+            offset += length
+            frame = QImage.fromData(data[pos:offset], "PNG")
+            self.assertEqual((frame.width(), frame.height()), (size, size))
+            self.assertTrue(frame.hasAlphaChannel())
+            rgba = frame.convertToFormat(QImage.Format_RGBA8888_Premultiplied)
+            yield bytes(rgba.constBits())
+        self.assertEqual(offset, len(data))
+
     def test_desktop_icon_supplies_each_native_size(self):
         icon = self.w.windowIcon()
         self.assertFalse(icon.isNull())
         self.assertEqual({s.width() for s in icon.availableSizes()}, set(AppIcon.SIZES))
-        self.assertEqual(AppIcon.PATH.read_bytes(), AppIcon.compile())
+        shipped = AppIcon.PATH.read_bytes()
+        self.assertEqual(
+            hashlib.sha256(shipped).hexdigest(),
+            "97981bf1ec213003c1aa1caa376191729634c9f8ddc15883d348add869a0d3a1",
+        )
+        # Qt 的缩放舍入和 PNG 压缩可能随平台变化。固定发布图标，逐帧比较重建结果。
+        compiled = AppIcon.compile()
+        frames = zip(self._icon_frames(shipped), self._icon_frames(compiled), strict=True)
+        for size, (original, rebuilt) in zip(AppIcon.SIZES, frames, strict=True):
+            with self.subTest(size=size):
+                delta = [abs(x - y) for x, y in zip(original, rebuilt, strict=True)]
+                if compiled != shipped:
+                    print(f"ICO {size}px: max delta {max(delta)}, mean {sum(delta)/len(delta):.4f}")
+                self.assertLessEqual(max(delta), 3)
+                self.assertLessEqual(sum(delta) / len(delta), 0.5)
         for size in AppIcon.SIZES:
             image = icon.pixmap(size, size).toImage()
             self.assertTrue(image.hasAlphaChannel())
