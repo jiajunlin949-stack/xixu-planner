@@ -1,17 +1,5 @@
 # 汐序个人知识库服务
 
-## 查找截图和 PDF 原页
-
-1. 在手机选择「设置 → 电脑扩展 → 同步备忘录与原件」，核对资料并确认。页面索引只读取已同步笔记引用的原件。
-2. 在电脑服务的 Python 环境安装 `docling-parse>=7.28,<8`、`Pillow` 和 `pypdfium2` 即可检索 PDF 文字、打开对应页。
-3. 要用自然语言查图片，在 `companion` 目录安装 `python -m pip install -r requirements-pages.txt`。从 [IBM 官方模型页](https://huggingface.co/ibm-granite/granite-embedding-748m-vision-r2) 获取包含自定义模型代码的完整快照，核对来源后将 `XIXU_GRANITE_PATH` 指向本地快照目录，重启服务。更换模型版本时使用新的目录名。应用按需在电脑上加载模型。
-4. 在电脑管理页选择「更新页面索引」，完成后输入关键词或图片描述。手机端可对 Agent 说「找截图，上面写了答辩需要带的材料」，核对发送至个人电脑的查询后，点开来源看原页。手机仅可打开本设备已同步且版本仍有效的页面。
-5. 要对普通文字检索启用 [Horizon 多语精排](https://huggingface.co/Horizon-Labs/multilingual-reranker-base)，安装 `requirements-rerank.txt` 并设置 `XIXU_RERANKER_PATH` 为其完整本地模型目录。排名输入包含标题、正文及已有的群名、发言者和发送时间。
-
-## 手机离线听写
-
-点聊天输入框的麦克风。第一次从 [SenseVoice 2024-07-17 模型目录](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/main) 下载并同时选中 `model.int8.onnx` 和 `tokens.txt`。再次点击开始录音，也可按住麦克风说话。点击停止、长按后松手或达到 30 秒后，识别文字会进入原对话的草稿。录音和识别均在手机进行。
-
 与手机协同的可选电脑服务：将主动导入的笔记与聊天资料保存在本机，通过带来源的检索、分块同步和核对后的模型请求连接到汐序。
 
 **SQLite 权威正文 · SHA-256 原件 · FTS5 / RRF · 可选 Chroma / Milvus · 多模型协议 · HTTPS 配对**
@@ -93,6 +81,18 @@ python -m venv .venv
 Chroma 使用本机持久化目录；Milvus 通过 `XIXU_MILVUS_URI` 配置服务地址，默认 `http://127.0.0.1:19530`。两种后端采用共用向量契约，索引状态按后端隔离，命中后核对 SQLite 当前文档版本。
 
 可选 CrossEncoder 使用 `requirements-rerank.txt` 安装依赖，并由 `XIXU_RERANKER_PATH` 指向已有本地模型。候选按 **RRF Top20 → 本地精排 → 来源去重与上下文预算 → Top5** 处理。
+
+## 查找截图和 PDF 原页
+
+1. 在手机选择「设置 → 电脑扩展 → 同步备忘录与原件」，核对资料并确认。页面索引只读取已同步笔记引用的原件。
+2. 在电脑服务的 Python 环境安装 `docling-parse>=7.28,<8`、`Pillow` 和 `pypdfium2` 即可检索 PDF 文字、打开对应页。
+3. 要用自然语言查图片，在 `companion` 目录安装 `python -m pip install -r requirements-pages.txt`。从 [IBM 官方模型页](https://huggingface.co/ibm-granite/granite-embedding-748m-vision-r2) 获取包含自定义模型代码的完整快照，核对来源后将 `XIXU_GRANITE_PATH` 指向本地快照目录，重启服务。更换模型版本时使用新的目录名。应用按需在电脑上加载模型。
+4. 在电脑管理页选择「更新页面索引」，完成后输入关键词或图片描述。手机端可对 Agent 说「找截图，上面写了答辩需要带的材料」，核对发送至个人电脑的查询后，点开来源看原页。手机仅可打开本设备已同步且版本仍有效的页面。
+5. 要对普通文字检索启用 [Horizon 多语精排](https://huggingface.co/Horizon-Labs/multilingual-reranker-base)，安装 `requirements-rerank.txt` 并设置 `XIXU_RERANKER_PATH` 为其完整本地模型目录。排名输入包含标题、正文及已有的群名、发言者和发送时间。
+
+## 手机离线听写
+
+点聊天输入框的麦克风。第一次从 [SenseVoice 2024-07-17 模型目录](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/main) 下载并同时选中 `model.int8.onnx` 和 `tokens.txt`。再次点击开始录音，也可按住麦克风说话。点击停止、长按后松手或达到 30 秒后，识别文字会进入原对话的草稿。录音和识别均在手机进行。
 
 ## 模型、隐私与公开搜索
 

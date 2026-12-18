@@ -1,23 +1,48 @@
 # 工程验证与复现
 
-更新：2026-11-02。验证使用隔离目录、合成资料及显式测试接口，结果随提交和运行环境记录。
+以下结果对应 [源码 0d029a8](https://github.com/jiajunlin949-stack/xixu-planner/tree/0d029a8ef6a6900efea7ed99c7aaf64bd36c23fd)。使用临时目录、合成资料和测试接口。可在 [GitHub Actions](https://github.com/jiajunlin949-stack/xixu-planner/actions/runs/50318580236) 查看本次三个任务的日志。
 
-## 已验证的工程能力
+## 持续集成
 
-| 检查 | 实际结果 | 覆盖内容 |
+| 任务 | 结果 | 主要检查 |
 | --- | --- | --- |
-| 公开网页回归 | 45项通过、0失败 | 资源生成、导入、会话隔离、日程确认与撤回、来源检索、响应式界面和大数据重开 |
-| 电脑端本地测试 | 35项通过 | 聊天解析、原件字节、事务回滚、配对并发、同步冲突、模型协议与流式结束状态 |
-| Agent 与归档契约 | 4组通过 | 任务引擎、消息归属、上下文回查、SHA/CRC 和 ZIP64 元数据 |
-| 合成意图分类 | 50/50 | 本机路由标签 |
-| 合成检索 | Recall@5 = 1.000；MRR = 0.9611 | 20份合成资料、30个问题；词汇检索、RRF 与轻量精排 |
-| 来源版本与片段一致性 | 1.000 | 上述检索用例中返回片段与当前权威正文的一致性 |
+| [Windows 工作台](https://github.com/jiajunlin949-stack/xixu-planner/actions/runs/50318580236/job/155215090703) | 111 项通过 | 意图、上下文、日期边界、来源、检索、事务和界面 |
+| [网页与 Agent](https://github.com/jiajunlin949-stack/xixu-planner/actions/runs/50318580236/job/155215090284) | 50 个步骤通过 | 生成离线资源和测试数据各 1 步，另有 48 个浏览器回归脚本 |
+| [电脑知识库服务](https://github.com/jiajunlin949-stack/xixu-planner/actions/runs/50318580236/job/155215090582) | 43 项通过，1 项按依赖跳过 | 配对与同步、聊天解析、原件归档、模型协议、隐私和页面检索 |
 
-45项网页回归的已完成运行：[9d5795f 对应的 GitHub Actions](https://github.com/jiajunlin949-stack/xixu-planner/actions/runs/41328004391)。最新提交由[持续集成](https://github.com/jiajunlin949-stack/xixu-planner/actions/workflows/ci.yml)分别执行网页与电脑端检查。
+电脑服务的基础 CI 环境未安装可选的 Chroma。本地安装 Chroma 后，同一套测试 **44 项通过**，包括真实持久化与删除用例。两次运行的数量分别统计。
 
-电脑端本地35项包含 Chroma 持久化用例；基础依赖环境会按可选组件是否安装选择该用例。检索指标对应上述合成数据和算法配置，衡量召回排序与来源一致性。
+网页任务还单独执行 4 组 Agent 与归档契约、52 条合成路由用例，以及 4 个中文多轮场景的提示与评分器自检。网页回归运行在 Chromium，HarmonyOS 原生构建及签名见[构建说明](NATIVE_BUILD.md)。
 
-## 网页与 Agent
+## Windows 桌面端的快照复用
+
+每次决策都要读取日程与通知。`SQLiteStore.snapshot()` 先查询数据版本。版本匹配时复用不可变的 `Snapshot`，否则重建。`PlannerAgent.advise()` 仍针对本轮输入运行规则。写入时再校验版本，避免用过期提案覆盖新安排。
+
+| 合成日程 | 通知原文 | 每次重建 P95 | 复用快照 P95 |
+| ---: | ---: | ---: | ---: |
+| 50 | 10 | 2.640 ms | 2.241 ms |
+| 500 | 100 | 6.963 ms | 2.622 ms |
+| 2,000 | 400 | 19.436 ms | 3.781 ms |
+
+**实验条件**　Windows 11、Python 3.12.10、SQLite 3.49.1。两组读取同一份数据库，使用相同问题并交替执行。每组预热 10 次、正式计时 200 次，每次清除上轮对话上下文。每对请求均比对决策码、操作、事件起始时刻和证据。数据集以历史日程为主，测量期间不写入新事项。
+
+**计算方法**　取每组耗时升序第 190 个值作为 P95。2,000 条日程时，耗时降幅为 `(19.436 − 3.781) / 19.436 ≈ 80.5%`。计时只包含本机建议生成，不含界面绘制、用户确认或保存。结果随电脑和负载变化。
+
+[原始配对数据 CSV](../evaluation/desktop/latency.csv) · [测试脚本](../desktop/tools/evaluate.py) · [快照实现](../desktop/xixu/store.py) · [不可变数据结构](../desktop/xixu/domain.py)
+
+在仓库根目录打开 PowerShell 后运行以下命令。脚本还会输出高密度日程、混合读写、搜索与保存回读的独立结果。
+
+```powershell
+cd desktop
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m unittest discover -v
+.\.venv\Scripts\python.exe -m tools.evaluate --n 200 --out build/results
+```
+
+## 网页回归与 Agent 契约
+
+在仓库根目录使用 Node.js 22 和 PowerShell。
 
 ```powershell
 npm ci
@@ -27,26 +52,23 @@ node work/verify-agent-engine.cjs --run
 node work/verify-agent-ui-state.cjs --run
 node work/verify-conversation-context.cjs --run
 node work/verify-archive-streaming.cjs
-```
-
-网页回归输出 `outputs/ci/summary.json` 及逐项日志。Agent/归档契约与合成评测在 CI 中有独立步骤，结果写入对应运行日志。
-
-## 电脑端
-
-在 `companion/` 中执行：
-
-```powershell
-python -m pip install -r requirements-dev.txt
-python -m pytest tests -q -ra
-```
-
-CI 在 Python 3.12 基础依赖环境执行接口与存储测试；可选向量组件通过专用适配契约核对。
-
-## 合成评测
-
-```powershell
 node evaluation/evaluate-routing.cjs --run
-python evaluation/evaluate_retrieval.py --run
+node evaluation/agent-reliability/check.cjs
 ```
 
-数据集、指标定义和运行方法见 [评测说明](../evaluation/README.md)。HarmonyOS 的构建、签名和设备验证使用[原生构建流程](NATIVE_BUILD.md)，与网页、接口和合成检索结果分别记录。
+网页回归汇总写入 `outputs/ci/summary.json`。路由评测检查意图标签，52 条全部匹配。多轮场景自检同时使用正确答案和错误答案验证评分规则。
+
+## 电脑知识库与检索评测
+
+从仓库根目录运行，需要 Python 3.12。可选向量库安装方式见[服务说明](../companion/README.md)。
+
+```powershell
+cd companion
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest tests -q -ra
+cd ..
+.\companion\.venv\Scripts\python.exe evaluation/evaluate_retrieval.py --run
+```
+
+固定 20 份合成资料和 30 个问题，使用词汇召回、RRF 与轻量精排，关闭语义模型。Recall@5 为 **1.000**，MRR 为 **0.9611**，来源版本与片段一致性为 **1.000**。这些指标衡量检索与引用定位，生成回答的引用支持率独立记录。详见[评测说明](../evaluation/README.md)。
