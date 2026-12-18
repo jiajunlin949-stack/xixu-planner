@@ -64,8 +64,11 @@ async function run(){
   await page.locator('.xixu-search-results .xixu-cue-search').first().waitFor();assert.equal(await page.locator('.xixu-search-results mark').count()>0,true);assert.equal(await page.locator('.xixu-search-results .xixu-cue-search').count()>0,true);
 
   await page.getByRole('button',{name:'返回'}).click();await page.locator('.tide-settings-fab').click();await page.getByRole('button',{name:/汐序 Agent/}).click();
+  const liveLessons=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('xixu-v1')).lessons);
+  const originalLessons=await liveLessons();
   await page.locator('[name="question"]').fill('明天提醒我晚上八点写交互总结');await page.locator('#xixu-agent-form button[type="submit"]').click();await page.getByRole('button',{name:'确认加入'}).waitFor();await page.getByRole('button',{name:'确认加入'}).click();await savePlan(page);
   await page.locator('.xixu-motion-receipt.is-agent').waitFor();
+  assert.deepEqual(await liveLessons(),originalLessons,'adding a task must leave legacy lessons untouched');
 
   await page.waitForTimeout(800);assert.equal(await page.locator('.xixu-motion-receipt').count(),0);
   await page.emulateMedia({reducedMotion:'reduce'});await page.getByRole('button',{name:'查看已保存的安排'}).click();await page.locator('#tide-nav [data-page="today"]').click();assert.equal(await page.locator('.xixu-motion-receipt').count(),0);

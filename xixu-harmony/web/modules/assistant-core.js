@@ -255,9 +255,13 @@
   }
   function assistantPreviewPlan(action,button){
     if(storageBlocked)throw Error('本机资料尚未完整读取，请先恢复数据，未覆盖保存');
-    // Give legacy lessons stable identifiers so rollback never relies on shifting indexes.
-    for(const lesson of lessons)if(!lesson.id)lesson.id=uid();
-    const before=assistantRows(),after=assistantClone(before);let destination='agenda';
+    const before=assistantRows();
+    // Keep legacy IDs in the proposed rows only. A preview must never mutate live lessons.
+    const changesLessons=['reschedule_lesson','swap_schedule','delete_course'].includes(action.type);
+    const baseline=changesLessons
+      ? {...before,lessons:before.lessons.map(row=>row.id?row:{...row,id:uid()})}
+      : before;
+    const after=assistantClone(baseline);let destination='agenda';
     if(action.type==='create_task'){
       const item=action.item,id=uid(),linked=after.courses.find(entry=>entry.name===item.courseName||entry.short===item.courseName);
       const tool=item.type==='task'?'create_todo':'create_event';assistantValidate(assistantTools.get(tool).inputSchema,{title:item.title,date:item.date,time:item.time||'',...(tool==='create_event'?{type:item.type}:{})});
@@ -282,7 +286,7 @@
       const moves=action.type==='reschedule_lesson'?[resolved]:resolved.moves;
       for(const move of moves){const source=after.lessons[move.sourceLessonIndex],periods=move.targetPeriods,used=[...new Set(periods.map(periodBlockIndex))];source.cancelledDates=[...new Set([...(source.cancelledDates||[]),move.sourceDate])];after.lessons.push({id:uid(),course:source.course,day:(new Date(move.targetDate+'T12:00:00Z').getUTCDay()+6)%7,block:periodBlockIndex(periods[0]),spans:used.length>1?used:undefined,period:periods.join('–'),room:source.room,weeks:[weekOfDate(move.targetDate)],rule:'调课 · '+move.targetDate+' 单次',dateOverride:move.targetDate,rescheduledFrom:{lessonId:source.id||'',date:move.sourceDate,periods:move.sourcePeriods}})}destination='timetable';
     }else return false;
-    const deltas=assistantDeltas(before,after);if(!deltas.length)throw Error('没有需要保存的变化');
+    const deltas=assistantDeltas(baseline,after);if(!deltas.length)throw Error('没有需要保存的变化');
     if(assistantState().journal.length>=1000||assistantStable(assistantState().journal).length+assistantStable(deltas).length>8000000)throw Error('变更档案已满，请先导出完整备份并整理档案。');
     assistantPlan={before,after,deltas,action:assistantClone(action),draft:button?agentDraft:null,destination,from:button?captureMotionBox(button):null,at:new Date().toISOString()};
     assistantShowSheet('核对日程变更',assistantDiffHtml(deltas)+'<p>同一次调课作为一组执行；原提醒将按新课表重新核对，事项提醒随对应日期重建。其他安排不会移动。</p><label class="xixu-check-line"><input type="checkbox" id="xixu-plan-accept">接受这一组变更</label><button class="tide-primary tide-full" data-action="assistant-plan-apply">保存这一组</button>','plan');return true;
