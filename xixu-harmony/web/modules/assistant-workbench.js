@@ -42,7 +42,10 @@
     event.preventDefault();event.stopImmediatePropagation();
     try{
       const work=assistantEngine.state().tickets.find(item=>item.id===button.dataset.id);
-      if(action==='assistant-work')assistantShowSheet('助手工作台',assistantWorkPanel(button.dataset.all==='true',0),'work');
+      if(action==='assistant-work'){
+        if(agentDrawerOpen){agentDrawerOpen=false;render(false);main.querySelector('[data-action="agent-open-drawer"]')?.focus({preventScroll:true})}
+        assistantShowSheet('助手工作台',assistantWorkPanel(button.dataset.all==='true',0),'work');
+      }
       else if(action==='assistant-work-page')assistantShowSheet('助手工作台',assistantWorkPanel(assistantWorkViewAll,button.dataset.page),'work');
       else if(action==='assistant-work-policy')assistantShowSheet('助手工作方式',assistantWorkPolicyHtml(),'work-policy');
       else if(action==='assistant-evidence-conversation'){const message=agentHistory.find(item=>item.id===button.dataset.id);if(!message)throw Error('原消息已移除');assistantShowSheet('对话原文','<pre class="xixu-work-evidence">'+esc(message.text)+'</pre>','work-evidence')}

@@ -1,0 +1,18 @@
+汐序 · 日程工作台
+Copyright (C) 2026 jiajunlin949-stack
+应用源代码和构建脚本采用 GNU GPL v3.0，随交付仓库提供。
+
+第三方组件
+Qt 6.9.3、PySide6 Essentials 6.9.3、Shiboken 6.9.3
+Copyright The Qt Company Ltd. and other contributors.
+以独立的动态库随附。保留调试、替换这些库及相应的逆向工程权利。
+许可证详见 LGPL-3.0.txt 及 GPL-3.0.txt。源码和构建资料
+https://download.qt.io/archive/qt/6.9/6.9.3/submodules/
+https://code.qt.io/cgit/pyside/pyside-setup.git/?h=6.9.3
+https://doc.qt.io/qt-6.9/licenses-used-in-qt.html
+
+CPython 3.12.10，Python Software Foundation License，含相关第三方声明，见离线发行目录 Python.txt。
+SQLite（Python sqlite3 绑定），https://sqlite.org/copyright.html
+Lucide 矢量图标来自汐序移动端所带图标包，保留 LUCIDE-LICENSE.txt。
+PyInstaller 6.16.0 用于打包，启动器适用 GPL 附带分发例外。
+https://pyinstaller.org/en/stable/license.html

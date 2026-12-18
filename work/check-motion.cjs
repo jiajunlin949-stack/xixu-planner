@@ -69,6 +69,15 @@ async function run(){
  await p.waitForFunction(()=>!document.querySelector('.xixu-leaving'));
   assert.equal(await p.locator('#tide-plan-date').count(),1);
   assert.equal(await p.locator('.xixu-home-calendar').isVisible(),true);
+ const calendarMotion=await p.evaluate(()=>{
+   const group=document.querySelector('.xixu-home-week'),before=group.querySelector('.xixu-day-selection').getBoundingClientRect().left;
+   const buttons=[...group.querySelectorAll('button')];
+   const next=buttons[0].getAttribute('aria-pressed')==='true'?buttons[6]:buttons[0];
+   next.click();
+   const after=document.querySelector('.xixu-day-selection'),anim=after.getAnimations()[0];
+   return {start:before,end:after.parentElement.getBoundingClientRect().left,frames:anim?.effect.getKeyframes().map(frame=>frame.transform)};
+ });
+ assert.ok(calendarMotion.frames?.length===2&&Math.abs(calendarMotion.start-calendarMotion.end)>20);
  await p.screenshot({path:'work/custom-calendar.png',fullPage:true});
  await p.emulateMedia({reducedMotion:'reduce'});await p.locator('#tide-nav [data-page=today]').click();
  assert.equal(await p.locator('.xixu-leaving').count(),0);

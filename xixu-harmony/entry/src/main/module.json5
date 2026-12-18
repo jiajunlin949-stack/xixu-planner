@@ -12,6 +12,7 @@
     "installationFree": false,
     "pages": "$profile:main_pages",
     "requestPermissions": [
+      { "name": "ohos.permission.MICROPHONE", "reason": "$string:voice_permission_reason", "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" } },
       {
         "name": "ohos.permission.INTERNET"
       },

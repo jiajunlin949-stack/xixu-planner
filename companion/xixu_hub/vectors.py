@@ -4,6 +4,7 @@ import json
 import math
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Protocol
 
@@ -168,17 +169,22 @@ class Retriever:
 
     def search(self, query, limit=5):
         from .intelligence import expand_query, temporal_evidence
+        started = time.perf_counter()
         lexical, dense, semantic_ok = self.store.lexical(expand_query(query)), [], False
-        if self.enabled:
-            with self.lock:
-                try:
-                    self.load_model()
-                    vector = next(self.model.query_embed(query))
-                    vector = vector.tolist() if hasattr(vector, 'tolist') else list(vector)
-                    dense = self.index.search(vector, 30)
-                    semantic_ok, self.last_error = True, ''
-                except Exception:
-                    self.last_error = '本次语义检索不可用，已使用文字检索。'
+        warning = ''
+        if self.enabled and self.lock.acquire(blocking=False):
+            try:
+                self.load_model()
+                vector = next(self.model.query_embed(query))
+                vector = vector.tolist() if hasattr(vector, 'tolist') else list(vector)
+                dense = self.index.search(vector, 30)
+                semantic_ok = True
+            except Exception:
+                warning = '本次语义检索不可用，已使用文字检索。'
+            finally:
+                self.lock.release()
+        elif self.enabled:
+            warning = '电脑语义检索正在处理其他任务，本次已检索电脑文字资料。'
         scores = {}
         for ranking in [lexical, dense]:
             for rank, chunk_id in enumerate(dict.fromkeys(ranking), 1):
@@ -194,15 +200,17 @@ class Retriever:
             candidate_docs[row['document_id']] = candidate_docs.get(row['document_id'], 0) + 1
             if len(candidate_ids) == 20:
                 break
+        retrieved = time.perf_counter()
         ranked, ranking_state = self.reranker.rank(query, [rows[key] for key in candidate_ids if key in rows], scores, limit)
+        timings = {'retrieve_ms': int(1000*(retrieved-started)), 'rerank_ms': int(1000*(time.perf_counter()-retrieved))}
         selected = []
         for row in ranked:
             metadata = json.loads(row['metadata'])
             public_metadata = {key: metadata[key] for key in ('source_type', 'sender_id', 'sender_name', 'conversation_id', 'conversation_name', 'sent_at', 'sent_at_local', 'sent_at_unix', 'is_group', 'original_hash', 'note_id', 'source_created_at', 'source_updated_at', 'source_imported_at') if key in metadata}
             selected.append({**row, 'score': row['rerank_score'], 'metadata': public_metadata,
                              'source_type': metadata.get('source_type', 'file'), 'record_type': 'external'})
-        return {'results': selected, 'strategy': ('rrf-' if semantic_ok else 'lexical-') + ranking_state['backend'],
+        return {'results': selected, 'timings': timings, 'strategy': ('rrf-' if semantic_ok else 'lexical-') + ranking_state['backend'],
                 'ranking': {'fused_candidates': len(candidate_ids), 'selected': len(selected), 'reranker': ranking_state['backend'], 'scores_are_probabilities': False, 'configured': ranking_state['configured']},
                 'temporal': temporal_evidence(selected),
-                'semantic_available': semantic_ok, 'backend': self.backend, 'warning': ' '.join(filter(None, [self.last_error, ranking_state['warning']])),
+                'semantic_available': semantic_ok, 'backend': self.backend, 'warning': ' '.join(filter(None, [warning, ranking_state['warning']])),
                 'answer_generated': False}

@@ -1,0 +1,25 @@
+@startuml
+left to right direction
+actor 学生 as Student
+actor "汐序移动端\n（文件交换）" as Client
+rectangle 汐序日程工作台 {
+  usecase "UC1 查看、搜索与维护日程" as Board
+  usecase "UC2 收录、检索与对照通知" as Notes
+  usecase "UC3 提出安排或追问" as Ask
+  usecase "UC4 检查时段" as Check
+  usecase "UC5 确认变更" as Apply
+  usecase "UC6 撤销最近操作" as Undo
+  usecase "UC7 导入与导出" as Bridge
+  usecase "建议替代时段" as Replan
+}
+Student -- Board
+Student -- Notes
+Student -- Ask
+Student -- Check
+Student -- Apply
+Student -- Undo
+Student -- Bridge
+Client -- Bridge
+Ask ..> Check : <<include>>
+Replan ..> Check : <<extend>>\n[冲突且有可行空档]
+@enduml

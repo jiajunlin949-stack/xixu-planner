@@ -5,5 +5,5 @@
   "main": "",
   "author": "",
   "license": "GPL-3.0-only",
-  "dependencies": {}
+  "dependencies": { "sherpa_onnx": "1.13.3" }
 }

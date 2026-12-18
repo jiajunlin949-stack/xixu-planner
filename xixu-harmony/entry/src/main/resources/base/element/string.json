@@ -1,5 +1,6 @@
 {
   "string": [
+    {"name":"voice_permission_reason","value":"录制你主动开启的本机听写，识别文字后可编辑。"},
     {
       "name": "module_desc",
       "value": "课程、截止事项和每日安排"

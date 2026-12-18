@@ -28,6 +28,20 @@ def validate_endpoint(base_url: str) -> str:
     return base_url.rstrip('/')
 
 
+def provider_http_error(status):
+    if status in (401, 403):
+        hint = '请核对模型密钥和访问权限'
+    elif status in (400, 404, 422):
+        hint = '请核对模型名称、接口协议及所选能力'
+    elif status == 429:
+        hint = '服务限流或额度不足，请稍后再试或检查余额'
+    elif status >= 500:
+        hint = '供应商暂时不可用，可稍后重新核对并发送'
+    else:
+        hint = '请检查服务地址与连接设置'
+    return ModelError(f'模型服务返回 HTTP {status}，{hint}。')
+
+
 class ModelClient:
     def __init__(self, settings: Settings, transport=None):
         self.settings = settings
@@ -60,7 +74,7 @@ class ModelClient:
                 response = await client.post(url, headers=headers, json=payload)
             if response.status_code >= 300:
                 # Never return provider response bodies: they may echo credentials or source text.
-                raise ModelError(f'模型服务返回 HTTP {response.status_code}，请检查模型、密钥、地区与额度。')
+                raise provider_http_error(response.status_code)
             data = response.json()
             if config['api'] == 'responses':
                 if data.get('status') not in (None, 'completed'):
@@ -97,7 +111,7 @@ class ModelClient:
             async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=15), follow_redirects=False, transport=self.transport) as client:
                 async with client.stream('POST', url, headers=headers, json=payload) as response:
                     if response.status_code >= 300:
-                        raise ModelError(f'模型服务返回 HTTP {response.status_code}。')
+                        raise provider_http_error(response.status_code)
                     async for line in response.aiter_lines():
                         if len(line) > 131072:
                             raise ModelError('流式片段超过容量，已停止。')

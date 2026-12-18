@@ -1,9 +1,75 @@
   let agentDraft=null,agentImagePending=false,agentImageConversationId='';
+  let voiceSession = null, voiceHold = null;
+  function voiceButton(){
+    if(!window.XixuVoice)return '';
+    const recording = voiceSession?.state === 'recording';
+    const pending = voiceSession && (!recording || voiceSession.thread !== activeConversationId());
+    const label = recording ? '结束录音' : voiceSession ? '准备听写中' : '离线听写';
+    return '<button type="button" class="xixu-agent-image-button" data-action="voice-draft" aria-label="'+label+'" '+(pending?'disabled':'')+'>'+icon(recording?'square':voiceSession?'loader-circle':'mic')+'</button>';
+  }
+  function agentEnsureVoiceThread(){
+    const meta=agentConversationMetadata(),id=activeConversationId();
+    if(!Object.hasOwn(meta,id))meta[id]={createdAt:new Date().toISOString()};
+  }
+  function startVoiceDraft(){
+    if(voiceSession){if(!voiceSession.released&&voiceSession.state==='recording')window.XixuVoice.stop(voiceSession.id);return}
+    if(!window.XixuVoice.installed() && !window.confirm('首次使用需选择 SenseVoice 的 model.int8.onnx 和 tokens.txt。模型仅保存在手机。现在选择这两个文件？'))return;
+    agentEnsureVoiceThread();
+    const id=uid();voiceSession={id,thread:activeConversationId(),state:'starting'};
+    try{if(!window.XixuVoice.start(id))throw Error();render(false)}catch(_){voiceSession=null;notify('暂时无法启动离线听写')}
+  }
+  // A short tap toggles recording. A sustained press stops at pointer release,
+  // including when permission or microphone startup finishes after the release.
+  root.addEventListener('pointerdown',event=>{
+    const button=event.target.closest?.('[data-action="voice-draft"]');
+    if(!button || button.disabled || event.button!==0 || voiceHold || voiceSession || !window.XixuVoice?.installed())return;
+    const hold={pointer:event.pointerId,id:'',timer:0};
+    voiceHold=hold;hold.timer=setTimeout(()=>{
+      startVoiceDraft();hold.id=voiceSession?.id||'';
+    },300);
+  });
+  function endVoiceHold(event){
+    const hold=voiceHold;if(!hold || hold.pointer!==event.pointerId)return;
+    clearTimeout(hold.timer);voiceHold=null;
+    if(!hold.id || voiceSession?.id!==hold.id)return;
+    voiceSession.released=true;
+    if(voiceSession.state==='recording')window.XixuVoice.stop(hold.id);
+  }
+  document.addEventListener('pointerup',endVoiceHold,true);
+  document.addEventListener('pointercancel',endVoiceHold,true);
+  window.XixuVoiceResult=(id,state,text)=>{
+    const session=voiceSession;if(!session || session.id!==id)return;
+    if(state==='recording'||state==='decoding'){
+      session.state=state;if(state==='recording'&&session.released)window.XixuVoice.stop(id);
+      render(false);return
+    }
+    voiceSession=null;
+    if(state==='done' && text){
+      const meta=agentConversationMetadata();
+      if(session.thread!==activeConversationId()&&!Object.hasOwn(meta,session.thread)){render(false);return}
+      const drafts=agentPreferences.conversationDrafts,prior=session.thread===activeConversationId()?agentInputDraft:String(drafts[session.thread]||'');
+      const next=(prior?prior+'\n':'')+text;
+      if(next.length<=AGENT_DRAFT_MAX_CHARS){
+        drafts[session.thread]=next;if(session.thread===activeConversationId())agentInputDraft=next;persist();
+        notify('听写已放入原对话草稿，可修改后发送');
+      }else notify('草稿过长，已保留原文');
+    }else if(text)notify(text);
+    render(false);
+  };
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&voiceSession?.state==='recording')window.XixuVoice?.cancel()});
   let agentDrawerOpen=false,agentRenameId='',agentDeleteConversationId='',agentWorkspaceInitialized=false;
   const agentRequests=new Map();
   const agentConversationResults=new Map(),agentConversationScroll=new Map(),agentVisibleMessages=new Map();
   const AGENT_DRAFT_MAX_CHARS=128000,AGENT_MESSAGE_MAX_CHARS=16000;
-  const agentMobile=()=>matchMedia('(max-width:759px)').matches;
+  const agentCompactWindow=matchMedia('(max-width:839px)');
+  const agentMobile=()=>agentCompactWindow.matches;
+  agentCompactWindow.addEventListener('change',()=>{
+    if(panel?.kind!=='agent')return;
+    const sidebarFocused=main.querySelector('.xixu-agent-sidebar')?.contains(document.activeElement);
+    agentDrawerOpen=false;
+    render(false);
+    if(agentMobile()&&sidebarFocused)main.querySelector('[data-action="agent-open-drawer"]')?.focus({preventScroll:true});
+  });
   const agentConversationBusy=id=>agentRequests.has(id)||Boolean(typeof assistantEngine!=='undefined'&&assistantEngine.state().tickets.some(item=>item.conversationId===id&&ASSISTANT_ENGINE_LIVE.has(item.status)))||agentImagePending&&agentImageConversationId===id;
   const activeConversationId=()=>String(agentPreferences.activeConversationId||'default');
   const activeAgentHistory=(id=activeConversationId())=>agentHistory.filter(item=>String(item.conversationId||'default')===id);
@@ -84,17 +150,17 @@ function compactPeriodNumbers(value) {
 
 function parseClassPeriods(value){
   const text=normalizeSpokenScheduleText(value);
-  const compact=text.match(/第?\s*([1-9]\d+)\s*节/);
-  if(compact){
-    const periods=compactPeriodNumbers(compact[1]);
-    if(periods.length)return periods;
-  }
     const chineseRange=text.match(/第?\s*([一二三四五六七八九十两]{1,3})\s*(?:至|到|[-–—~～])\s*第?\s*([一二三四五六七八九十两]{1,3})\s*节/);
     if(chineseRange){const from=chineseNumber(chineseRange[1]),to=chineseNumber(chineseRange[2]);return Number.isInteger(from)&&to>=from?Array.from({length:to-from+1},(_,index)=>from+index):[]}
     const range=text.match(/第?\s*(\d{1,2})\s*(?:至|到|[-–—~～])\s*第?\s*(\d{1,2})\s*节/);
     if(range)return Number(range[2])>=Number(range[1])?Array.from({length:Number(range[2])-Number(range[1])+1},(_,index)=>Number(range[1])+index):[];
     const list=text.match(/第?\s*(\d{1,2}(?:\s*[、,，和及与]\s*\d{1,2})+)\s*节/);
     if(list)return [...new Set(list[1].split(/[、,，和及与]/).map(Number).filter(Number.isInteger))].sort((a,b)=>a-b);
+  const compact=text.match(/第?\s*([1-9]\d+)\s*节/);
+  if(compact){
+    const periods=compactPeriodNumbers(compact[1]);
+    if(periods.length)return periods;
+  }
     const number=text.match(/第?\s*(\d{1,2})\s*节/);if(number)return [Number(number[1])];
     const chinese=text.match(/第?\s*([一二三四五六七八九十两]{1,4})\s*节/);if(!chinese)return [];
     if(chinese[1].includes('十')||chinese[1].includes('两')){const numberValue=chineseNumber(chinese[1]);return Number.isInteger(numberValue)?[numberValue]:[]}
@@ -111,7 +177,7 @@ function parseClassPeriods(value){
     const normalized=String(courseName||'').trim(),matches=lessons.map((lesson,index)=>({lesson,index})).filter(({lesson})=>course(lesson.course)?.name===normalized&&lesson.day===(new Date(sourceDate+'T12:00:00Z').getUTCDay()+6)%7&&lesson.weeks.includes(sourceWeek)&&!lesson.dateOverride&&JSON.stringify(lessonPeriodNumbers(lesson))===JSON.stringify(sourcePeriods.slice().sort((a,b)=>a-b))&&!(lesson.cancelledDates||[]).includes(sourceDate));
     if(matches.length!==1)return {error:matches.length?'原日期和节次匹配到多项排课，请补充课程或节次。':'我没有在原日期找到这门课的对应节次，请核对课程、日期和节次。'};
     const periods=targetPeriods.slice().sort((a,b)=>a-b),maximum=Math.max(...periods),minimum=Math.min(...periods);
-    if(minimum<1||maximum>scheduleSettings.count||periods.length!==maximum-minimum+1)return {error:'新课时间超出当前课表节次，或节次不连续，请核对后再说。'};
+    if(minimum<1||maximum>scheduleSettings.count||periods.some((period,index)=>!Number.isInteger(period)||period!==minimum+index))return {error:'新课时间超出当前课表节次，或节次不连续，请核对后再说。'};
     const targetDay=(new Date(targetDate+'T12:00:00Z').getUTCDay()+6)%7,used=[...new Set(periods.map(periodBlockIndex))],source=matches[0].lesson;
     const occupied=lessonsOnDate(targetDate,{includeRescheduledOut:false}).some(({lesson})=>lesson!==source&&lessonPeriodNumbers(lesson).some(period=>periods.includes(period)));
     if(occupied)return {error:'新时间和现有课程冲突。告诉我另一个空闲节次，我再帮你调整。'};
@@ -165,6 +231,10 @@ function parseClassPeriods(value){
     const parsed=parseRescheduleDateInfo(contextual),query=parsed.text;if(parsed.ambiguous.length)return {answer:ambiguousWeekdayQuestion(parsed.ambiguous),choices:ambiguousWeekdayChoices(parsed.ambiguous),refs:[],action:{type:'none'},source:'local'};
     const dates=parsed.dates;if(dates.length<2)return {answer:'我听到你想调课了，请把原日期和调入日期都告诉我；如果只说周几，请注明本周还是下周。',refs:refs.slice(0,6),action:{type:'none'},source:'local'};
     const first=dates[0],second=dates[1],firstText=query.slice(first.end,second.start),secondText=query.slice(second.end);
+    for(const [label,part] of [['原日期',firstText],['调入日期',secondText]]){
+      if(/(?:[\d一二三四五六七八九十两]+)\s*(?:至|到|[-–—~～])\s*第?\s*[\d一二三四五六七八九十两]+\s*节/.test(part)&&!parseClassPeriods(part).length)
+        return {answer:label+'的节次范围无效，请按从早到晚的顺序填写起止节次。',refs:[],action:{type:'none'},source:'local'};
+    }
     if(isScheduleSwapIntent(query)){
       const part=/全天|整天|一整天|所有课/.test(query)?'全天':/上午|早上/.test(query)?'上午':/下午/.test(query)?'下午':/晚上|晚课/.test(query)?'晚上':'';
       const shared=part?periodsForPart(part):[],firstPeriods=shared.length?shared:parseClassPeriods(firstText),secondPeriods=shared.length?shared:parseClassPeriods(secondText);
@@ -239,7 +309,7 @@ function parseClassPeriods(value){
     }
     return null;
   }
-  function agentReadQuestion(text){return /是什么|什么意思|什么时候|几点|多少|几项|怎么|怎样|如何|为什么|哪里|哪儿|能否|是否|需要什么|[?？]|吗\s*$/.test(text);}
+  function agentReadQuestion(text){return /是什么|什么意思|什么时候|有哪些|哪些|有啥|有什么|哪天|哪一节|几点|多少|几项|怎么|怎样|如何|为什么|哪里|哪儿|能否|是否|需要什么|[?？]|吗\s*$/.test(text);}
   function agentMutationIntent(query){
     const text=String(query||'').trim();
     const explicit=/^(?:(?:请|麻烦)(?:你)?\s*)?(?:(?:帮我|替我|给我|我想(?:要)?|我要)\s*)?(?:记下|记住|记一下|记录|新建|添加|新增|创建|安排|提醒我|修改|更新|删除|完成|标记|取消|续写|追加|补充)/.test(text)||/^(?:(?:请|麻烦)(?:你)?\s*)?(?:(?:帮我|替我|给我|我想(?:要)?|我要)\s*)?(?:把|将).*(?:保存|记录|加入|添加|更新|完成|删除|追加|补充|整理进|改到|调到|改成|改为)/.test(text);
@@ -285,6 +355,7 @@ function parseClassPeriods(value){
     return '<div class="xixu-agent-action '+(action.risk?'is-risk':'')+'"><span>'+icon(action.risk?'triangle-alert':'check-circle-2')+(action.risk?'确认删除':'核对操作')+'</span><strong>'+label+'</strong>'+notePreview+(action.reason?'<small>'+esc(action.reason)+'</small>':'')+'<div class="tide-detail-actions"><button class="tide-secondary" data-action="agent-dismiss">暂不处理</button><button class="'+(action.risk?'tide-delete':'tide-primary')+'" data-action="agent-confirm">'+(action.risk?'确认删除':'确认操作')+'</button></div></div>';
   }
   function localAgentResult(query,refs,conversationId=activeConversationId(),priorHistory=null){
+    if(assistantTemporalQuery(query))return {answer:refs.length?'找到以下相关资料，暂未找到能确认变更的通知。':'当前资料里没有找到能确认变更的通知。',refs:refs.slice(0,6),action:{type:'none'},source:'local'};
     const reschedule=localRescheduleAction(query,refs,conversationId,priorHistory);if(reschedule)return reschedule;
     const retrievalIntent=/有什么|有哪些|哪些|查找|查询|搜索|最近.*(?:截止|作业|考试)|接下来.*(?:截止|作业|考试)|下周.*(?:截止|作业|考试)/.test(query);
     if(retrievalIntent)return {answer:localAgentAnswer(query,refs),refs:refs.slice(0,6),action:{type:'none'},source:'local'};
@@ -299,7 +370,7 @@ function parseClassPeriods(value){
   }
   function agentMessageHtml(item,resultIndex=null){
     const isUser=item.role==='user',avatar=isUser?'':'<span class="xixu-agent-avatar xixu-agent-avatar-agent" aria-hidden="true">'+icon('sparkles')+'</span>';
-    return '<div class="is-'+item.role+' xixu-agent-message" data-message-id="'+esc(item.id)+'"><div class="xixu-agent-message-head">'+(isUser?'':'<div class="xixu-agent-identity">'+avatar+'<span>汐序</span></div>')+'<details class="xixu-message-menu"><summary aria-label="'+(isUser?'消息选项':'回复选项')+'">'+icon('ellipsis')+'</summary><div class="xixu-message-actions">'+(isUser?'<button type="button" data-action="agent-edit-message" data-id="'+esc(item.id)+'" '+(agentConversationBusy(activeConversationId())?'disabled':'')+'>'+icon('pencil')+'<span>修改消息</span></button>':'')+'<button type="button" class="is-destructive" data-action="agent-delete-message" data-id="'+esc(item.id)+'" '+(agentConversationBusy(activeConversationId())?'disabled':'')+'>'+icon('trash-2')+'<span>删除消息</span></button>'+(isUser?'<small>同时删除对应回复，可以随时撤销。</small>':'')+'</div></details></div><p>'+esc(item.text)+'</p>'+(!isUser?agentRefsHtml(item.retrievalRefs)+assistantMessageActionsHtml(item,resultIndex):'')+'</div>'
+    return '<div class="is-'+item.role+' xixu-agent-message" data-message-id="'+esc(item.id)+'"><div class="xixu-agent-message-head">'+(isUser?'':'<div class="xixu-agent-identity">'+avatar+'<span>汐序</span></div>')+'<details class="xixu-message-menu"><summary aria-label="'+(isUser?'消息选项':'回复选项')+'">'+icon('ellipsis')+'</summary><div class="xixu-message-actions">'+(isUser?'<button type="button" data-action="agent-edit-message" data-id="'+esc(item.id)+'" '+(agentConversationBusy(activeConversationId())?'disabled':'')+'>'+icon('pencil')+'<span>修改消息</span></button>':'')+'<button type="button" class="is-destructive" data-action="agent-delete-message" data-id="'+esc(item.id)+'" '+(agentConversationBusy(activeConversationId())?'disabled':'')+'>'+icon('trash-2')+'<span>删除消息</span></button>'+(isUser?'<small>同时删除对应回复，可以随时撤销。</small>':'')+'</div></details></div><p>'+(isUser?esc(item.text):agentCitedText(item.text,item.retrievalRefs||[],item.quickOverview))+'</p>'+(!isUser&&typeof item.sourceHistory==='string'?'<details class="xixu-source-history"><summary>查看变更经过</summary><p>'+agentCitedText(item.sourceHistory,item.retrievalRefs||[])+'</p></details>':'')+(!isUser?agentRefsHtml(item.retrievalRefs)+assistantMessageActionsHtml(item,resultIndex):'')+'</div>'
   }
   function agentConversationRow(item){
     const selected=item.id===activeConversationId(),busy=agentConversationBusy(item.id);
@@ -308,10 +379,30 @@ function parseClassPeriods(value){
     if(agentDeleteConversationId===item.id)row+='<div class="xixu-agent-delete-prompt" role="alert"><span>删除这段对话？不会删除笔记与日程。</span><div><button type="button" data-action="agent-cancel-delete">保留</button><button type="button" class="is-destructive" data-action="agent-confirm-delete-conversation" data-id="'+esc(item.id)+'">确认删除对话</button></div></div>';
     return row;
   }
+  const agentSourceActions=new Set(['course','task-detail','memory','scratch-detail','knowledge-source','knowledge-page','agent-web-source','assistant-evidence-conversation','assistant-evidence-detail']);
+  function agentCitedText(text,refs,quick=false){
+    let html='',start=0;
+    for(const match of text.matchAll(/(?:\[(\d{1,3})\]|【(\d{1,3})】)/g)){
+      const index=Number(match[1]||match[2])-1,ref=refs[index];
+      if(!ref||!agentSourceActions.has(ref.action))continue;
+      html+=esc(text.slice(start,match.index));
+      const stamp=String(ref.citationAt||'').match(/^(\d{4})-(\d{2})-(\d{2})/);
+      const label=quick?'查看':(stamp?Number(stamp[2])+'月'+Number(stamp[3])+'日 · ':'')+String(ref.title||'来源 '+(index+1));
+      const direct=quick&&['task-detail','course'].includes(ref.action);
+      html+='<button type="button" class="xixu-citation" data-action="'+(direct?ref.action:'agent-citation')+'" data-ref-index="'+index+'" data-id="'+esc(ref.id)+'" aria-label="'+esc((direct?'查看安排：':'查看引用：')+ref.title)+'">'+esc(label)+'</button>';
+      start=match.index+match[0].length;
+    }
+    return html+esc(text.slice(start));
+  }
   function agentRefsHtml(refs){
-    const unique=[...new Map((refs||[]).map(ref=>[ref.documentId||ref.sourceId||(ref.recordType||ref.kind)+':'+ref.id,ref])).values()];
-    if(!unique.length)return '';
-    return '<details class="xixu-agent-refs"><summary>'+icon('book-open')+'本次检索资料 · '+unique.length+'<span>'+icon('chevron-down')+'</span></summary><div>'+unique.map(ref=>'<div class="xixu-agent-ref"><button data-action="'+esc(ref.action)+'" data-id="'+esc(ref.id)+'" data-url="'+esc(ref.url||'')+'" aria-label="打开原文：'+esc(ref.title)+'"><small>'+esc(ref.recordType==='web'?'网页':ref.recordType==='course'||ref.kind==='课程'?'课程':ref.recordType==='scratch'||ref.kind==='碎片'?'碎片':memoryCategoryLabel(ref.kind))+'</small><span>'+esc(ref.title)+'</span>'+icon('arrow-up-right')+'</button>'+(ref.text?'<p aria-label="检索片段" title="'+(ref.partial||ref.sourceExcerpt?'这是检索片段，完整内容请打开原文':'本次检索文本')+'">'+esc(ref.text)+'</p>':'')+'</div>').join('')+'</div></details>';
+    if(!refs?.length)return '';
+    const rows=refs.map((ref,index)=>{
+      if(!ref)return '';
+      const name=esc(ref.title||'来源 '+(index+1));
+      const source=agentSourceActions.has(ref.action)?'<button data-action="'+esc(ref.action)+'" data-id="'+esc(ref.id)+'" data-url="'+esc(ref.url||'')+'" aria-label="打开原文：'+name+'"><span>'+name+'</span>'+icon('arrow-up-right')+'</button>':'<span>'+name+'</span>';
+      return '<div class="xixu-agent-ref" data-ref-index="'+index+'" tabindex="-1">'+source+(ref.text?'<p aria-label="检索片段">'+esc(ref.text)+'</p>':'')+'</div>';
+    });
+    return '<details class="xixu-agent-refs"><summary>'+icon('book-open')+'本次检索资料 · '+rows.length+'<span>'+icon('chevron-down')+'</span></summary><div>'+rows.join('')+'</div></details>';
   }
   function renderAgent(){
     agentConversationMetadata();
@@ -319,14 +410,14 @@ function parseClassPeriods(value){
     const id=activeConversationId(),history=activeAgentHistory(),conversations=agentConversations(),current=conversations.find(item=>item.id===id),pendingHere=agentConversationBusy(id),connected=Boolean((window.XixuModels&&aiHasKey())||(typeof knowledgeStatus==='function'&&knowledgeStatus().paired));
     const scroll=main.querySelector('.xixu-agent-chat-scroll'),sameConversation=scroll?.dataset.conversationId===id,followReply=sameConversation&&scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<90;if(sameConversation)agentConversationScroll.set(id,scroll.scrollTop);
     const visible=agentVisibleMessages.get(id)||40,displayHistory=history.slice(-visible),resultIndex=assistantBuildResultIndex(agentHistory,assistantEngine.state().tickets);
-    let html='<section class="xixu-agent-workspace '+(agentDrawerOpen?'is-drawer-open':'')+'" aria-label="汐序聊天工作区"><button type="button" class="xixu-agent-drawer-scrim" data-action="agent-close-drawer" aria-label="关闭对话列表" tabindex="-1"></button><aside id="xixu-agent-conversations" class="xixu-agent-sidebar" '+(agentMobile()?(agentDrawerOpen?'role="dialog" aria-modal="true"':'inert aria-hidden="true"'):'role="complementary"')+' aria-label="对话列表"><div class="xixu-agent-sidebar-head"><strong>对话</strong><button type="button" class="tide-icon xixu-agent-drawer-close" data-action="agent-close-drawer" aria-label="关闭对话列表">'+icon('x')+'</button></div><button type="button" class="xixu-agent-sidebar-new" data-action="agent-new-conversation" aria-label="新对话">'+icon('square-pen')+'<span>新对话</span></button><nav class="xixu-agent-session-list" aria-label="历史对话">'+conversations.map(agentConversationRow).join('')+'</nav><button type="button" class="xixu-agent-library" data-action="agent-library">'+icon('notebook-pen')+'<span>我的知识库</span>'+icon('arrow-up-right')+'</button></aside><section class="xixu-agent-shell" data-conversation-id="'+esc(id)+'"><div class="xixu-agent-topbar"><button class="tide-icon xixu-agent-back" data-action="back" aria-label="返回">'+icon('arrow-left')+'</button><button type="button" class="tide-icon xixu-agent-drawer-toggle" data-action="agent-open-drawer" aria-label="打开对话列表" aria-controls="xixu-agent-conversations" aria-expanded="'+agentDrawerOpen+'">'+icon('panel-left')+'</button><button type="button" class="tide-icon" data-action="assistant-work" aria-label="助手工作台">'+icon('layers')+'</button><div class="xixu-agent-brand"><strong>汐序助手</strong><span>'+esc(current?.title||'新对话')+'</span></div><button type="button" class="tide-icon xixu-agent-new" data-action="agent-new-conversation" aria-label="新对话">'+icon('square-pen')+'</button></div><div class="xixu-agent-chat-scroll" data-conversation-id="'+esc(id)+'" role="log" aria-label="对话消息" aria-busy="'+pendingHere+'"><div class="xixu-agent-chat-content">';
+    let html='<section class="xixu-agent-workspace '+(agentDrawerOpen?'is-drawer-open':'')+'" aria-label="汐序聊天工作区"><button type="button" class="xixu-agent-drawer-scrim" data-action="agent-close-drawer" aria-label="关闭对话列表" tabindex="-1"></button><aside id="xixu-agent-conversations" class="xixu-agent-sidebar" '+(agentMobile()?(agentDrawerOpen?'role="dialog" aria-modal="true"':'inert aria-hidden="true"'):'role="complementary"')+' aria-label="对话列表"><div class="xixu-agent-sidebar-head"><strong>对话</strong><button type="button" class="tide-icon xixu-agent-drawer-close" data-action="agent-close-drawer" aria-label="关闭对话列表">'+icon('x')+'</button></div><button type="button" class="xixu-agent-sidebar-new" data-action="agent-new-conversation" aria-label="新对话">'+icon('square-pen')+'<span>新对话</span></button><nav class="xixu-agent-session-list" aria-label="历史对话">'+conversations.map(agentConversationRow).join('')+'</nav><button type="button" class="xixu-agent-work-link" data-action="assistant-work">'+icon('layers')+'<span>助手工作台</span></button><button type="button" class="xixu-agent-library" data-action="agent-library">'+icon('notebook-pen')+'<span>我的知识库</span>'+icon('arrow-up-right')+'</button></aside><section class="xixu-agent-shell" data-conversation-id="'+esc(id)+'"><div class="xixu-agent-topbar"><button class="tide-icon xixu-agent-back" data-action="back" aria-label="返回">'+icon('arrow-left')+'</button><button type="button" class="tide-icon xixu-agent-drawer-toggle" data-action="agent-open-drawer" aria-label="打开对话列表" aria-controls="xixu-agent-conversations" aria-expanded="'+agentDrawerOpen+'">'+icon('panel-left')+'</button><div class="xixu-agent-brand"><strong>'+esc(current?.title||'新对话')+'</strong><span>汐序助手</span></div><button type="button" class="tide-icon xixu-agent-new" data-action="agent-new-conversation" aria-label="新对话">'+icon('square-pen')+'</button></div><div class="xixu-agent-chat-scroll" data-conversation-id="'+esc(id)+'" role="log" aria-label="对话消息" aria-busy="'+pendingHere+'"><div class="xixu-agent-chat-content">';
     if(history.length){
       if(history.length>visible)html+='<button type="button" class="xixu-agent-load-earlier" data-action="agent-load-earlier">查看更早的消息</button>';
       html+='<div class="xixu-agent-history">'+displayHistory.map(item=>agentMessageHtml(item,resultIndex)).join('')+'</div>';
-    }else html+='<div class="xixu-agent-empty"><span class="xixu-agent-empty-mark" aria-hidden="true">'+icon('sparkles')+'</span><strong>今天想先处理什么？</strong><div class="xixu-agent-quick-grid"><button data-action="agent-prompt" data-text="看看我今天的课程和待办">'+icon('calendar-days')+'<span>看看今天</span></button><button data-action="agent-prompt" data-text="整理我刚才想到的碎片，先不要归类">'+icon('sparkles')+'<span>整理想法</span></button><button data-action="agent-prompt" data-text="看看我最近有哪些 DDL，先做什么比较好">'+icon('alarm-clock')+'<span>查看近期 DDL</span></button><button data-action="agent-prompt" data-text="帮我从备忘录里找一下最近需要继续处理的事情">'+icon('notebook-pen')+'<span>继续一条笔记</span></button></div></div>';
+    }else html+='<div class="xixu-agent-empty"><span class="xixu-agent-empty-mark" aria-hidden="true">'+icon('sparkles')+'</span><strong>今天想先处理什么？</strong><div class="xixu-agent-quick-grid"><button data-action="agent-quick-read" data-text="看看我今天的课程和待办">'+icon('calendar-days')+'<span>看看今天</span></button><button data-action="agent-prompt" data-text="整理我刚才想到的碎片，先不要归类">'+icon('sparkles')+'<span>整理想法</span></button><button data-action="agent-quick-read" data-text="看看我最近有哪些 DDL，先做什么比较好">'+icon('alarm-clock')+'<span>查看近期 DDL</span></button><button data-action="agent-prompt" data-text="帮我从备忘录里找一下最近需要继续处理的事情">'+icon('notebook-pen')+'<span>继续一条笔记</span></button></div></div>';
     if(pendingHere)html+='<div class="xixu-agent-thinking" role="status"><i></i><i></i><i></i><span>'+(assistantActiveRequest()?.stage==='approval-queued'?'有内容等待发送核对':assistantActiveRequest()?.stage==='retrieving'?'正在查找你的资料':connected?'正在结合你的资料思考':'正在本机整理')+'</span></div>';
     if(agentDraft?.answer&&!agentDraft.ticketId)html+='<div class="xixu-agent-answer">'+agentChoicesHtml(agentDraft.choices)+agentActionHtml(agentDraft.action)+agentDestinationHtml(agentDraft.receipt)+'</div>';
-    html+='</div></div><div class="xixu-agent-composer-dock">'+(agentEditingId?'<div class="xixu-agent-editing">正在修改已发送的内容<button type="button" data-action="agent-cancel-edit">取消修改</button></div>':'')+'<form id="xixu-agent-form" class="xixu-agent-composer"><button type="button" class="xixu-agent-image-button" data-action="agent-choose-image" aria-label="从图片读取文字" '+(agentImagePending?'disabled':'')+'>'+icon(agentImagePending?'loader-circle':'plus')+'</button><input id="xixu-agent-image" type="file" accept="image/*" hidden><textarea name="question" required maxlength="'+AGENT_DRAFT_MAX_CHARS+'" rows="1" aria-label="消息" placeholder="和汐序说点什么…">'+esc(agentInputDraft)+'</textarea><button class="xixu-agent-send" type="submit" aria-label="'+(pendingHere?'正在思考':agentEditingId?'重新发送':'发送')+'" '+(agentConversationBusy(activeConversationId())?'disabled':'')+'>'+icon(pendingHere?'loader-circle':'arrow-up')+'</button></form></div></section></section>';
+    html+='</div></div><div class="xixu-agent-composer-dock">'+(agentEditingId?'<div class="xixu-agent-editing">正在修改已发送的内容<button type="button" data-action="agent-cancel-edit">取消修改</button></div>':'')+'<form id="xixu-agent-form" class="xixu-agent-composer"><button type="button" class="xixu-agent-image-button" data-action="agent-choose-image" aria-label="从图片读取文字" '+(agentImagePending?'disabled':'')+'>'+icon(agentImagePending?'loader-circle':'plus')+'</button><input id="xixu-agent-image" type="file" accept="image/*" hidden><textarea name="question" required maxlength="'+AGENT_DRAFT_MAX_CHARS+'" rows="1" aria-label="消息" placeholder="和汐序说点什么…">'+esc(agentInputDraft)+'</textarea>'+voiceButton()+'<button class="xixu-agent-send" type="submit" aria-label="'+(pendingHere?'正在思考':agentEditingId?'重新发送':'发送')+'" '+(agentConversationBusy(activeConversationId())?'disabled':'')+'>'+icon(pendingHere?'loader-circle':'arrow-up')+'</button></form></div></section></section>';
     requestAnimationFrame(()=>{assistantRestoreActionDrafts();const next=main.querySelector('.xixu-agent-chat-scroll');if(next?.dataset.conversationId===id)next.scrollTop=followReply?next.scrollHeight:agentConversationScroll.get(id)??next.scrollHeight});
     return html;
   }
@@ -380,6 +471,7 @@ function parseClassPeriods(value){
     if(button.dataset.action==='agent-open'){agentDraft=agentConversationResults.get(activeConversationId())||null;agentDrawerOpen=false;openPanel({kind:'agent'})}
     else if(button.dataset.action==='agent-open-drawer'){agentDrawerOpen=true;render(false);requestAnimationFrame(()=>main.querySelector('[data-action="agent-close-drawer"].xixu-agent-drawer-close')?.focus({preventScroll:true}))}
     else if(button.dataset.action==='agent-close-drawer')closeAgentDrawer();
+    else if(button.dataset.action==='voice-draft')startVoiceDraft();
     else if(button.dataset.action==='agent-choose-image')main.querySelector('#xixu-agent-image')?.click();
     else if(button.dataset.action==='agent-new-conversation'){const id=uid(),now=new Date().toISOString();agentConversationMetadata()[id]={createdAt:now,updatedAt:now};switchAgentConversation(id)}
     else if(button.dataset.action==='agent-select-conversation')switchAgentConversation(button.dataset.id||'default');
@@ -395,6 +487,12 @@ function parseClassPeriods(value){
     }
     else if(button.dataset.action==='agent-load-earlier'){const id=activeConversationId(),scroll=main.querySelector('.xixu-agent-chat-scroll'),oldHeight=scroll?.scrollHeight||0,oldTop=scroll?.scrollTop||0;agentVisibleMessages.set(id,(agentVisibleMessages.get(id)||40)+40);render(false);requestAnimationFrame(()=>{const next=main.querySelector('.xixu-agent-chat-scroll');if(next)next.scrollTop=oldTop+next.scrollHeight-oldHeight})}
     else if(button.dataset.action==='agent-library'){saveAgentInput();agentDrawerOpen=false;page='notes';panel=null;previousPanel=null;persist();render(false)}
+    else if(button.dataset.action==='agent-citation'){
+      const sources=button.closest('[data-message-id]')?.querySelector('.xixu-agent-refs');
+      const row=sources?.querySelectorAll('.xixu-agent-ref')[Number(button.dataset.refIndex)];
+      if(row){sources.open=true;row.focus({preventScroll:true});row.scrollIntoView({block:'nearest'})}
+    }
+    else if(button.dataset.action==='agent-quick-read')assistantSubmitAgent(main.querySelector('#xixu-agent-form'),button.dataset.text);
     else if(button.dataset.action==='agent-prompt'){agentInputDraft=button.dataset.text||'';saveAgentInput();persist();render(false);main.querySelector('[name="question"]')?.focus()}
     else if(button.dataset.action==='agent-choice'&&!agentConversationBusy(activeConversationId())){agentInputDraft=button.dataset.text||'';saveAgentInput();render(false);setTimeout(()=>main.querySelector('#xixu-agent-form')?.requestSubmit(),0)}
     else if(button.dataset.action==='agent-view-result'&&agentDraft?.receipt){const destination=button.dataset.page||agentDraft.receipt.page,id=button.dataset.id||agentDraft.receipt.id;queueDelightCue('destination',{page:destination,id});page=destination;panel=null;previousPanel=null;render()}

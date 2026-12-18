@@ -1,0 +1,155 @@
+@startuml
+class Workbench {
+  +state: Snapshot
+  +ask(text: str)
+  +accept(plan: Proposal)
+  +delete_note(note: Note)
+}
+class PlannerAgent {
+  +rules: tuple[Rule, ...]
+  -memory: TurnMemory?
+  +advise(text: str, source: str?): Proposal
+  +revise(plan: Proposal, event: Event): Proposal
+  +confirm(plan: Proposal): Receipt
+  +reset_context()
+}
+class Interpreter {
+  +WORDS: TimeLexicon
+  +parse(text: str, anchor: datetime, notice: bool): Request
+}
+class TurnMemory {
+  +version: int
+  +code: str
+  +day: date?
+  +suggested_begin: datetime?
+}
+abstract class Rule {
+  +{abstract} evaluate(ctx: Context): Proposal?
+}
+class SafetyRule {
+  +evaluate(ctx: Context): Proposal?
+}
+class LookupRule {
+  +evaluate(ctx: Context): Proposal?
+}
+class ChangeRule {
+  +evaluate(ctx: Context): Proposal?
+}
+class ScheduleRule {
+  +evaluate(ctx: Context): Proposal?
+  +plan(ctx: Context, new: Event, old: Event?): Proposal
+}
+class Context {
+  +req: Request
+  +state: Snapshot
+  +now: datetime
+  +note: Note?
+  +store: AgendaPort?
+}
+class Request {
+  +intent: Intent
+  +title: str
+  +day: date?
+  +start: time?
+  +length: int?
+  +span_days: int
+}
+class CalendarPolicy {
+  +OPEN: int = 8
+  +CLOSE: int = 22
+  +blocked(req: Event): tuple[Event, ...]
+  +first_fit(req: Event): Event?
+  +nearest_earlier(req: Event, floor: datetime?): Event?
+  +validate(event: Event)
+}
+interface AgendaPort {
+  +snapshot(): Snapshot
+  +apply(plan: Proposal): Receipt
+  +save_note(note: Note, version: int)
+  +changes(count: int): tuple[Change, ...]
+  +merge(batch: Batch)
+  +search_notes(query: str, limit: int): tuple[NoteMatch, ...]
+}
+interface WorkspacePort {
+  +backup(destination: Path)
+  +delete_note(uid: str, version: int)
+}
+class SQLiteStore {
+  -_last: Snapshot?
+  +fts_enabled: bool
+  +snapshot(): Snapshot
+  +apply(plan: Proposal): Receipt
+  +search_notes(query: str, limit: int): tuple[NoteMatch, ...]
+  +delete_note(uid: str, version: int)
+  +backup(destination: Path)
+}
+class Snapshot {
+  +version: int
+  +events: tuple[Event, ...]
+  +notes: tuple[Note, ...]
+  +on(day: date): tuple[Event, ...]
+  +in_range(start: date, span_days: int): tuple[Event, ...]
+}
+class Event {
+  +uid: str
+  +title: str
+  +begin: datetime
+  +minutes: int
+  +kind: Kind
+  +source: str?
+  +overlaps(other: Event): bool
+}
+class Note {
+  +uid: str
+  +title: str
+  +body: str
+  +posted: datetime
+  +topic: str
+}
+class NoteMatch {
+  +note: Note
+  +snippet: str
+  +score: float
+  +engine: str
+}
+class Proposal {
+  +code: str
+  +version: int
+  +action: Action
+  +token: str
+  +writable: bool
+}
+class Receipt {
+  +version: int
+  +event: Event?
+  +repeated: bool
+}
+Workbench --> "1" PlannerAgent
+Workbench --> "1" WorkspacePort
+WorkspacePort --|> AgendaPort
+PlannerAgent --> "1" AgendaPort
+PlannerAgent *-- "1" Interpreter
+PlannerAgent *-- "4" Rule : 按顺序短路求值
+PlannerAgent o-- "0..1" TurnMemory : 单轮只读上下文
+SafetyRule --|> Rule
+LookupRule --|> Rule
+ChangeRule --|> Rule
+ScheduleRule --|> Rule
+Interpreter ..> Request : 解析
+PlannerAgent ..> Context : 组装
+Context --> "1" Request
+Context --> "1" Snapshot
+Context --> "0..1" AgendaPort : 只读检索
+Rule ..> Context : 只读
+ScheduleRule ..> CalendarPolicy
+ChangeRule ..> CalendarPolicy
+SQLiteStore ..|> WorkspacePort
+SQLiteStore ..> CalendarPolicy : 事务复核
+AgendaPort ..> Snapshot
+AgendaPort ..> NoteMatch
+Rule ..> Proposal
+Proposal --> "0..1" Event : 修改前
+Proposal --> "0..1" Event : 修改后
+Event --> "0..1" Note : 来源外键
+SQLiteStore ..> Receipt
+@enduml

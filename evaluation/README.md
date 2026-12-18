@@ -27,3 +27,9 @@ python evaluation/evaluate_retrieval.py --run
 - `evaluate_retrieval.py`：输出 Recall@5、MRR、来源版本与片段一致性。
 
 路由评测、电脑检索评测与功能回归在持续集成中分别运行。环境和结果说明见 [工程验证](../docs/VALIDATION_STATUS.md)。
+
+## 中文多轮回答回归
+
+`agent-reliability/` 复用手机端的提示构造函数和工具目录。四组固定合成资料覆盖考试改期、不同小组地点、查询待交作业和证据不足。评分器检查预设事实与引用是否出现在同一分句，并识别多余的写入建议。它用于比较固定场景，开放式问答质量仍需单独评估。
+
+`node evaluation/agent-reliability/check.cjs` 在本地检查提示和评分器的正反例。要比较实际模型，可先启动 Ollama 并准备 `qwen2.5:7b`，然后在仓库根目录运行 `npx promptfoo eval -c evaluation/agent-reliability/promptfooconfig.yaml`。测试输入均来自仓库内的合成资料。[Promptfoo 模型评测](https://www.promptfoo.dev/docs/providers/ollama/)

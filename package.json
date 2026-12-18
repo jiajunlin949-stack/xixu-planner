@@ -1,7 +1,7 @@
 {
   "name": "xixu-planner",
   "private": true,
-  "version": "0.8.11",
+  "version": "0.8.12",
   "license": "GPL-3.0-only",
   "engines": { "node": ">=22" },
   "description": "汐序全量回归与发布包验证",

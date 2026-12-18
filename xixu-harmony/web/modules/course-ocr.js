@@ -457,6 +457,12 @@
     reader.onload=async()=>{const localImage=String(reader.result||'');ocrImageDataUrl=await compactStoredImage(localImage);try{const started=await Promise.resolve(bridge.recognize(ocrImageDataUrl));if(!started){ocrPending=false;box.textContent='图片未送入识别服务，请换一张截图。'}}catch(_){ocrPending=false;box.textContent='识别服务已断开，请彻底关闭并重新打开汐序。'}};
     reader.readAsDataURL(file);
   });
+  async function readTimetableFile(file,box){
+    if(file.size>20*1024*1024)throw Error('课表文件大小不能超过 20 MB。');
+    const extension=file.name.toLowerCase().split('.').at(-1);
+    const source=extension==='json'?JSON.parse(await file.text()):['xls','xlsx'].includes(extension)?parseSpreadsheetTimetable(await file.arrayBuffer()):extension==='pdf'?await parsePdfTimetableBytes(await readPdfFileBytes(file),box):(()=>{throw Error('请选择 PDF、.xls、.xlsx 或汐序 .json 文件。');})();
+    return checkData(source,true);
+  }
   root.addEventListener('change',async event=>{
     if(event.target.id!=='xixu-import')return;
     importCandidate=null;
@@ -464,11 +470,9 @@
     try{
       const file=event.target.files?.[0];if(!file)return;
       const name=main.querySelector('#xixu-file-name');if(name)name.textContent=file.name;
-      if(file.size>20*1024*1024)throw Error('课表文件大小不能超过 20 MB。');
       const extension=file.name.toLowerCase().split('.').at(-1);
       box.innerHTML='<div class="xixu-ocr-progress">'+icon('file-spreadsheet')+'<div><strong>正在读取课表</strong><span>解析课程、星期、节次、周次和教室</span></div></div>';icons();
-      const source=extension==='json'?JSON.parse(await file.text()):['xls','xlsx'].includes(extension)?parseSpreadsheetTimetable(await file.arrayBuffer()):extension==='pdf'?await parsePdfTimetableBytes(await readPdfFileBytes(file),box):(()=>{throw Error('请选择 PDF、.xls、.xlsx 或汐序 .json 文件。');})();
-      importMode='file';importCandidate=checkData(source,true);
+      importMode='file';importCandidate=await readTimetableFile(file,box);
       box.innerHTML=importReviewHtml(extension==='json'?'更新前请检查':extension==='pdf'?'PDF 已识别 · 更新前请检查':'课表已读取 · 更新前请检查');
     }catch(error){box.textContent='无法导入：'+String(error?.message||'文件读取失败。');importCandidate=null;}
   });
@@ -562,12 +566,17 @@
   function compactStoredImage(dataUrl){
     return new Promise(resolve=>{const source=new Image();source.onerror=()=>resolve(dataUrl);source.onload=()=>{const maxEdge=2200,scale=Math.min(1,maxEdge/Math.max(source.naturalWidth,source.naturalHeight));if(scale===1&&dataUrl.length<3*1024*1024){resolve(dataUrl);return}const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(source.naturalWidth*scale));canvas.height=Math.max(1,Math.round(source.naturalHeight*scale));const context=canvas.getContext('2d');if(!context){resolve(dataUrl);return}context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(source,0,0,canvas.width,canvas.height);const compact=canvas.toDataURL('image/jpeg',.86);resolve(compact.length<dataUrl.length?compact:dataUrl)};source.src=dataUrl});
   }
+  function attachmentFigure(item,kind){
+    const name=esc(item.name);
+    const remove=kind?'<button type="button" data-action="remove-'+kind+'-image" data-id="'+esc(item.id)+'" aria-label="删除 '+name+'">'+icon('x')+'</button>':'';
+    return '<figure class="xixu-attachment"><button type="button" class="xixu-photo-open" aria-haspopup="dialog" aria-label="查看 '+name+'"><img src="'+esc(item.dataUrl)+'" alt="'+name+'"></button><figcaption>'+name+'</figcaption>'+remove+'</figure>';
+  }
   function attachmentDraftHtml(items,kind){
-    return normalizeAttachments(items).map(item=>'<figure class="xixu-attachment"><img src="'+esc(item.dataUrl)+'" alt="'+esc(item.name)+'"><figcaption>'+esc(item.name)+'</figcaption><button type="button" data-action="remove-'+kind+'-image" data-id="'+esc(item.id)+'" aria-label="删除 '+esc(item.name)+'">'+icon('x')+'</button></figure>').join('');
+    return normalizeAttachments(items).map(item=>attachmentFigure(item,kind)).join('');
   }
   function savedAttachmentsHtml(items,label){
     const list=normalizeAttachments(items);if(!list.length)return '';
-    return '<div class="tide-section"><h2>'+esc(label)+'</h2><span class="tide-pill">'+list.length+' 张图片</span></div><div class="xixu-attachment-grid is-saved">'+list.map(item=>'<figure class="xixu-attachment"><img src="'+esc(item.dataUrl)+'" alt="'+esc(item.name)+'"><figcaption>'+esc(item.name)+'</figcaption></figure>').join('')+'</div>';
+    return '<div class="tide-section"><h2>'+esc(label)+'</h2><span class="tide-pill">'+list.length+' 张图片</span></div><div class="xixu-attachment-grid is-saved">'+list.map(item=>attachmentFigure(item)).join('')+'</div>';
   }
   function compactAttachmentImage(dataUrl){
     return new Promise(resolve=>{const source=new Image();source.onerror=()=>resolve(dataUrl);source.onload=()=>{const draw=(maxEdge,quality)=>{const scale=Math.min(1,maxEdge/Math.max(source.naturalWidth,source.naturalHeight)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(source.naturalWidth*scale));canvas.height=Math.max(1,Math.round(source.naturalHeight*scale));const context=canvas.getContext('2d');if(!context)return dataUrl;context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(source,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',quality)};let result=draw(1600,.78);if(result.length>2200000)result=draw(1000,.7);resolve(result)};source.src=dataUrl});
@@ -578,17 +587,45 @@
     const draft=kind==='note'?noteImageDraft:taskImageDraft,files=Array.from(fileList||[]),room=6-draft.length;if(!files.length)return;
     if(room<=0){notify('每条记录最多添加 6 张图片。');return}
     const chosen=files.slice(0,room);if(chosen.some(file=>!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024)){notify('请选择 JPG、PNG 或 WebP 图片，每张不超过 10 MB。');return}
-    try{for(const file of chosen){const dataUrl=await compactAttachmentImage(await fileDataUrl(file));if(dataUrl.length>2500000)throw Error('图片压缩后仍然过大。');draft.push({id:uid(),name:String(file.name||'图片').slice(0,120),type:'image/jpeg',dataUrl})}refreshAttachmentGallery(kind);notify('已添加 '+chosen.length+' 张图片，保存后才会保留。')}
+    const owner=panel;
+    try{
+      let added=0;
+      for(const file of chosen){
+        const dataUrl=await compactAttachmentImage(await fileDataUrl(file));
+        if(panel!==owner || draft!==(kind==='note'?noteImageDraft:taskImageDraft))return;
+        if(draft.length>=6)break;
+        if(dataUrl.length>2500000)throw Error('图片压缩后仍然过大。');
+        draft.push({id:uid(),name:String(file.name||'图片').slice(0,120),type:'image/jpeg',dataUrl});
+        added++;
+        refreshAttachmentGallery(kind);
+      }
+      notify(added?'已添加 '+added+' 张图片，保存后才会保留。':'每条记录最多添加 6 张图片。');
+    }
     catch(error){notify(String(error?.message||'图片读取失败。'))}
   }
   root.addEventListener('change',event=>{
     if(event.target.id==='xixu-note-images'){addAttachmentFiles(event.target.files,'note');event.target.value=''}
     else if(event.target.id==='xixu-task-images'){addAttachmentFiles(event.target.files,'task');event.target.value=''}
   });
+  function removeDraftAttachment(kind,id) {
+    const draft = kind==='note' ? noteImageDraft : taskImageDraft;
+    const index = draft.findIndex(item=>item.id===id);
+    if(index<0)return;
+    const [removed] = draft.splice(index,1);
+    refreshAttachmentGallery(kind);
+    notify('已移除「'+removed.name+'」',()=>{
+      if(draft !== (kind==='note' ? noteImageDraft : taskImageDraft))return;
+      if(draft.length>=6){notify('图片已满，可先移除一张再添加。');return}
+      draft.splice(index,0,removed);
+      refreshAttachmentGallery(kind);
+      const opener=Array.from(main.querySelectorAll('.xixu-attachment button[data-id]')).find(button=>button.dataset.id===id);
+      opener?.closest('figure')?.querySelector('.xixu-photo-open')?.focus({preventScroll:true});
+    },panel);
+  }
   root.addEventListener('click',event=>{
-    const button=event.target.closest('button[data-action]');if(!button)return;const action=button.dataset.action;
-    if(action==='remove-note-image'){noteImageDraft=noteImageDraft.filter(item=>item.id!==button.dataset.id);refreshAttachmentGallery('note')}
-    else if(action==='remove-task-image'){taskImageDraft=taskImageDraft.filter(item=>item.id!==button.dataset.id);refreshAttachmentGallery('task')}
+    const button=event.target.closest('button[data-action]');if(!button)return;
+    if(button.dataset.action==='remove-note-image')removeDraftAttachment('note',button.dataset.id);
+    else if(button.dataset.action==='remove-task-image')removeDraftAttachment('task',button.dataset.id);
   });
   root.addEventListener('change',event=>{
     if(event.target.id!=='tide-course-image')return;

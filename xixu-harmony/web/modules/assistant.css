@@ -1,5 +1,5 @@
 .xixu-assistant-overlay{position:fixed;inset:0;z-index:1400;display:flex;align-items:flex-end;justify-content:center;padding:12px;background:rgba(25,49,56,.24);overscroll-behavior:contain}
-.xixu-assistant-sheet{width:min(100%,720px);max-height:calc(100dvh - env(safe-area-inset-top) - 28px);overflow:auto;overscroll-behavior:contain;border:1px solid rgba(255,255,255,.55);border-radius:26px 26px 18px 18px;padding:20px 20px calc(20px + env(safe-area-inset-bottom));background:var(--tide-soft,#e3eded);color:var(--tide-deep,#315f70);box-shadow:0 14px 60px rgba(28,55,62,.18);scrollbar-width:thin;touch-action:pan-y;animation:xixu-sheet-enter .2s ease-out}
+.xixu-assistant-sheet{width:min(100%,720px);max-height:calc(100dvh - env(safe-area-inset-top) - 28px);overflow:auto;overscroll-behavior:contain;border:1px solid rgba(255,255,255,.55);border-radius:26px 26px 18px 18px;padding:20px 20px calc(20px + env(safe-area-inset-bottom));background:linear-gradient(150deg,rgba(255,255,255,.91),transparent 52%),var(--tide-soft,#e3eded);color:var(--tide-deep,#315f70);box-shadow:inset 0 1px 0 #fffc,0 16px 48px rgba(43,52,82,.18);scrollbar-width:thin;touch-action:pan-y}
 .xixu-assistant-sheet>header{display:flex;align-items:center;gap:16px;justify-content:space-between;margin-bottom:16px}
 .xixu-assistant-sheet h2{margin:0;font-size:20px;font-weight:650;letter-spacing:.02em}
 .xixu-assistant-sheet>header button{border:0;background:transparent;color:inherit;padding:8px;border-radius:50%;min-width:40px;min-height:40px}
@@ -31,5 +31,5 @@
 @media(min-width:760px){.xixu-assistant-overlay{align-items:center;padding:24px}.xixu-assistant-sheet{border-radius:26px;padding:28px;max-height:88dvh}.xixu-stop-row{top:94px;right:40px}}
 @media(prefers-reduced-motion:no-preference){.xixu-envelope{transition:transform .16s ease,box-shadow .16s ease}}
 @media(prefers-reduced-motion:reduce){.xixu-assistant-sheet,.xixu-letter{animation:none}.xixu-envelope{transition:none}}
-@keyframes xixu-sheet-enter{from{transform:translateY(14px);opacity:.5}to{transform:translateY(0);opacity:1}}
+
 @keyframes xixu-letter-open{from{transform:translateY(8px) scale(.99);opacity:.4}to{transform:none;opacity:1}}

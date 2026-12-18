@@ -1,0 +1,4 @@
+-r requirements.txt
+pyinstaller==6.16.0
+coverage==7.18.0
+ruff==0.17.7

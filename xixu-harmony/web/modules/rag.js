@@ -249,8 +249,10 @@
     return chunks.map(chunk=>{let score=0;queryWeights.forEach((queryWeight,token)=>{const tf=chunk.tokenWeights.get(token)||0;if(!tf)return;const df=index.frequencies.get(token)||0,idf=Math.log(1+(total-df+.5)/(df+.5));score+=Math.min(2,queryWeight)*idf*(tf*(k1+1))/(tf+k1*(1-b+b*chunk.tokenLength/average))});return 1-Math.exp(-score/5.5)});
   }
   function ragDynamicLimit(plan){if(plan.mutation)return 6;if(plan.broad)return AGENT_RAG_CONFIG.maxResults;return AGENT_RAG_CONFIG.defaultResults}
-  function semanticAgentSearch(query){
-    const plan=ragQueryPlan(query),stats=ragPrepareSync(),chunks=agentRagIndex.chunks,core=ragQueryContent(query,plan),primary=ragTokenWeights(core),queryWeights=new Map(primary),normalized=ragSafeText(query).toLowerCase();
+  function semanticAgentSearch(query,includeNotices=false){
+    const plan=ragQueryPlan(query);
+    if(includeNotices&&plan.recordTypes.length&&!plan.status)plan.recordTypes=[...new Set([...plan.recordTypes,'note','scratch'])];
+    const stats=ragPrepareSync(),chunks=agentRagIndex.chunks,core=ragQueryContent(query,plan),primary=ragTokenWeights(core),queryWeights=new Map(primary),normalized=ragSafeText(query).toLowerCase();
     const scoped=!core&&(plan.recordTypes.length||plan.status||plan.from||plan.courseIds.length);
     // Aliases improve ranking, but a hash collision, date, generic category or
     // recency cannot invent topical relevance.

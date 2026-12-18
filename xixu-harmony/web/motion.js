@@ -1,9 +1,8 @@
   const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
   const transparencyPreference = matchMedia('(prefers-reduced-transparency: reduce)');
-  const tabOrder = ['today','agenda','timetable','courses'];
-  let renderedScene = '', renderedPage = '', renderedHtml = '', leavingLayer = null;
+  const swipeTabs = ['today','agenda','timetable','notes'];
+  let renderedScene = '', renderedPage = '', renderedHtml = '', renderedPanel = null, renderedParent = null;
   let viewAnimation = null;
-  let renderedSubPosition = 0;
   let connectedSwipeCommit = false;
   const tabScroll = new Map();
   const switchPositions = new Map();
@@ -50,18 +49,65 @@
 
   function syncBackState(){window.XixuBack?.setCanGoBack(Boolean(controlPanel)||canNavigateBack());}
 
-  function closeControlPanel(){
+  function revealSheet(sheet,picker=false){
+    if(!motionAllowed())return;
+    const desktop=picker&&matchMedia('(min-width:840px)').matches;
+    const transform=desktop?'translateY(8px) scale(.975)':picker?'translateY(calc(100% + 24px))':'translateY(24px)';
+    sheet.animate([{transform,opacity:picker&&!desktop?1:.78},{transform:'none',opacity:1}],{duration:desktop?200:picker?310:260,easing:smoothEase});
+  }
+  function closeControlPanel(immediate=false){
     if(!controlPanel)return false;
-    const panel=controlPanel;controlPanel=null;
+    const {layer,sheet,scrim,trigger,background,wasInert}=controlPanel;
+    controlPanel=null;
+    background.inert=wasInert;
+    layer.inert=true;
+    layer.style.pointerEvents='none';
+    trigger?.setAttribute('aria-expanded','false');
+    if(trigger?.isConnected)trigger.focus({preventScroll:true});
     syncBackState();
-    if(motionAllowed()){
-      const sheet=panel.querySelector('.xixu-control-panel');
-      (sheet?sheet.animate([{transform:'translate3d(0,0,0)'},{transform:'translate3d(0,14px,0)'}],{duration:140,easing:'ease-out'}).finished:Promise.resolve()).then(()=>panel.remove()).catch(()=>panel.remove());
-    }else panel.remove();
+    if(!motionAllowed()||immediate===true){layer.remove();return true}
+    const start=getComputedStyle(sheet).transform,opacity=getComputedStyle(scrim).opacity;
+    sheet.getAnimations().forEach(a=>a.cancel());
+    scrim.getAnimations().forEach(a=>a.cancel());
+    const desktop=matchMedia('(min-width:840px)').matches;
+    const exit=sheet.animate([{transform:start,opacity:1},{transform:desktop?'translateY(6px) scale(.98)':'translateY(calc(100% + 24px))',opacity:desktop?0:1}],{duration:190,easing:'cubic-bezier(.4,0,.8,.4)',fill:'forwards'});
+    scrim.animate([{opacity},{opacity:0}],{duration:180,fill:'forwards'});
+    exit.finished.then(()=>layer.remove(),()=>layer.remove());
     return true;
   }
-  window.XixuHasTransientPanel=()=>Boolean(controlPanel);
-  window.XixuCloseTransientPanel=()=>closeControlPanel();
+  function bindSheetDrag(head,sheet,scrim){
+    let drag=null;
+    head.addEventListener('pointerdown',e=>{
+      if(!e.isPrimary||e.button!==0||e.target.closest('button')||matchMedia('(min-width:840px)').matches)return;
+      const transform=getComputedStyle(sheet).transform,opacity=getComputedStyle(scrim).opacity;
+      const offset=transform==='none'?0:new DOMMatrixReadOnly(transform).m42;
+      sheet.style.transform=transform;scrim.style.opacity=opacity;
+      sheet.getAnimations().forEach(a=>a.cancel());scrim.getAnimations().forEach(a=>a.cancel());
+      drag={id:e.pointerId,y:e.clientY,offset:Math.max(0,offset),at:e.timeStamp,height:sheet.offsetHeight};
+      head.setPointerCapture(e.pointerId);
+    });
+    head.addEventListener('pointermove',e=>{
+      if(!drag||e.pointerId!==drag.id)return;
+      const dy=Math.max(0,drag.offset+e.clientY-drag.y);
+      sheet.style.transform='translateY('+dy+'px)';
+      scrim.style.opacity=String(Math.max(.1,1-dy/drag.height));
+    });
+    function release(e){
+      if(!drag||e.pointerId!==drag.id)return;
+      const {height,y,at}=drag;drag=null;
+      const distance=e.clientY-y;
+      if(e.type==='pointerup'&&(distance>height*.30||distance>32&&distance/Math.max(1,e.timeStamp-at)>.65)){closeControlPanel();return}
+      const transform=getComputedStyle(sheet).transform,opacity=getComputedStyle(scrim).opacity;
+      sheet.style.transform='';scrim.style.opacity='';
+      if(motionAllowed()){
+        sheet.animate([{transform},{transform:'none'}],{duration:230,easing:smoothEase});
+        scrim.animate([{opacity},{opacity:1}],{duration:180});
+      }
+    }
+    for(const type of ['pointerup','pointercancel','lostpointercapture'])head.addEventListener(type,release);
+  }
+  window.XixuHasTransientPanel=()=>Boolean(controlPanel||activePhotoDialog);
+  window.XixuCloseTransientPanel=()=>closeAttachmentViewer()||closeControlPanel();
   function selectedText(control){
     if(control.tagName==='SELECT')return control.selectedOptions[0]?.textContent||'请选择';
     if(control.type==='date')return control.value?(control.closest('.xixu-home-month')?new Intl.DateTimeFormat('zh-CN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(control.value+'T12:00:00Z')):dateLabel(control.value)+' · '+weekday(control.value)):'请选择日期';
@@ -73,39 +119,90 @@
   }
   function setControlValue(control,value,close=true){
     control.value=value;
-    const trigger=control.parentElement?.querySelector('.xixu-control-trigger');
+    const trigger=control.nextElementSibling?.matches('.xixu-control-trigger')?control.nextElementSibling:null;
     if(trigger)trigger.querySelector('span').textContent=selectedText(control);
     if(close)closeControlPanel();
     control.dispatchEvent(new Event('input',{bubbles:true}));
     control.dispatchEvent(new Event('change',{bubbles:true}));
   }
   function panelShell(control,body){
-    closeControlPanel();
+    closeControlPanel(true);
     const layer=document.createElement('div');layer.className='xixu-control-layer';
-    layer.innerHTML='<button class="xixu-control-scrim" aria-label="关闭选择器"></button><section class="xixu-control-panel" role="dialog" aria-modal="true"><div class="xixu-control-head"><h2></h2><button class="xixu-control-close" aria-label="关闭">'+icon('x')+'</button></div><div class="xixu-control-body"></div></section>';
-    layer.querySelector('h2').textContent=controlTitle(control);
-    layer.querySelector('.xixu-control-body').append(body);
-    root.append(layer);controlPanel=layer;icons();syncBackState();
-    layer.querySelector('.xixu-control-close').addEventListener('click',closeControlPanel);
-    layer.querySelector('.xixu-control-scrim').addEventListener('click',closeControlPanel);
-    if(motionAllowed())layer.querySelector('.xixu-control-panel').animate([{transform:'translate3d(0,22px,0) scale(.99)'},{transform:'translate3d(0,0,0) scale(1)'}],{duration:300,easing:smoothEase});
+    layer.innerHTML='<button class="xixu-control-scrim" tabindex="-1" aria-label="关闭选择器"></button><section class="xixu-control-panel" role="dialog" aria-modal="true" tabindex="-1"><header class="xixu-control-head"><h2></h2><button type="button" class="xixu-control-close" aria-label="关闭">'+icon('x')+'</button></header><div class="xixu-control-body"></div></section>';
+    const sheet=layer.querySelector('section'),head=sheet.querySelector('header'),scrim=layer.firstElementChild;
+    const title=controlTitle(control);
+    sheet.setAttribute('aria-label',title);head.querySelector('h2').textContent=title;
+    sheet.lastElementChild.append(body);
+    const trigger=control.nextElementSibling,background=root.querySelector('.tide-phone');
+    controlPanel={layer,sheet,scrim,trigger,background,wasInert:background.inert};
+    root.append(layer);background.inert=true;trigger?.setAttribute('aria-expanded','true');
+    icons();syncBackState();sheet.focus({preventScroll:true});
+    head.querySelector('button').addEventListener('click',()=>closeControlPanel());
+    scrim.addEventListener('click',()=>closeControlPanel());
+    layer.addEventListener('keydown',e=>{
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeControlPanel();return}
+      if(e.key!=='Tab')return;
+      const items=[...sheet.querySelectorAll('button:not(:disabled),input:not(:disabled)')].filter(el=>el.getClientRects().length);
+      if(!items.length)return;
+      const first=items[0],last=items.at(-1);
+      if(e.shiftKey&&(document.activeElement===first||document.activeElement===sheet)){e.preventDefault();last.focus()}
+      else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
+    });
+    bindSheetDrag(head,sheet,scrim);
+    if(motionAllowed()){
+      revealSheet(sheet,true);
+      scrim.animate([{opacity:0},{opacity:1}],{duration:200});
+    }
     return layer;
   }
   function openSelectPanel(control){
-    const body=document.createElement('div');
-    const isWeek=control.id==='tide-week-select';
-    body.className=isWeek?'xixu-week-choices':'xixu-choice-list';
-    [...control.options].forEach(option=>{
-      const button=document.createElement('button');button.type='button';button.className='xixu-choice';button.dataset.value=option.value;
-      if(option.selected)button.setAttribute('aria-pressed','true');
-      if(isWeek){
-        const match=option.textContent.match(/\d+/),number=match?match[0]:option.textContent;
-        button.innerHTML='<strong>'+number+'</strong><small>'+(Number(option.value)%2?'单周':'双周')+'</small>';
-        button.setAttribute('aria-label',option.textContent);
-      }else button.textContent=option.textContent;
-      button.addEventListener('click',()=>setControlValue(control,option.value));body.append(button);
+    const body=document.createElement('div'),list=document.createElement('div');
+    const isWeek=control.id==='tide-week-select',options=[...control.options];
+    const searchable=!isWeek&&options.length>16;
+    const normalize=value=>value.normalize('NFKC').toLowerCase().trim();
+    const selected=control.selectedOptions[0];
+    const ordered=searchable&&selected?.value?[selected,...options.filter(o=>o!==selected)]:options;
+    const keys=searchable?new Map(options.map(o=>[o,normalize(o.textContent+' '+o.value)])):null;
+    let search,limit=60;
+    list.className=isWeek?'xixu-week-choices':'xixu-choice-list';
+    if(searchable){
+      search=document.createElement('input');search.type='search';search.className='xixu-picker-search';
+      search.placeholder='搜索选项';search.setAttribute('aria-label','搜索选项');
+      search.addEventListener('input',()=>{limit=60;draw()});
+      search.addEventListener('keydown',event=>{
+        if(event.isComposing||event.keyCode===229)return;
+        const first=list.querySelector('.xixu-choice:not(:disabled)');if(!first)return;
+        if(event.key==='ArrowDown'){event.preventDefault();first.focus()}
+        else if(event.key==='Enter'&&list.querySelectorAll('.xixu-choice:not(:disabled)').length===1){event.preventDefault();first.click()}
+      });
+      body.append(search);
+    }
+    body.append(list);
+    function draw(){
+      const query=normalize(search?.value||'');
+      const terms=query.split(/\s+/);
+      const matches=query?ordered.filter(o=>terms.every(term=>keys.get(o).includes(term))):ordered;
+      const visible=matches.slice(0,limit);
+      list.replaceChildren();
+      for(const option of visible){
+        const button=document.createElement('button');button.type='button';button.className='xixu-choice';button.dataset.value=option.value;
+        button.disabled=option.disabled;button.setAttribute('aria-pressed',String(option.selected));
+        if(isWeek){
+          const strong=document.createElement('strong'),parity=document.createElement('small');
+          strong.textContent=option.textContent.match(/\d+/)?.[0]||option.textContent;
+          parity.textContent=Number(option.value)%2?'单周':'双周';button.append(strong,parity);button.setAttribute('aria-label',option.textContent);
+        }else button.textContent=option.textContent;
+        list.append(button);
+      }
+      if(matches.length>limit){const more=document.createElement('button');more.type='button';more.className='tide-link';more.dataset.more='';more.textContent='显示更多';list.append(more)}
+      if(!matches.length){const empty=document.createElement('p');empty.setAttribute('role','status');empty.textContent='没有匹配的选项';list.append(empty)}
+    }
+    list.addEventListener('click',e=>{
+      const btn=e.target.closest('button');if(!btn)return;
+      if(btn.hasAttribute('data-more')){const firstNew=limit;limit+=60;draw();list.children[firstNew]?.focus({preventScroll:true});return}
+      setControlValue(control,btn.dataset.value);
     });
-    panelShell(control,body);
+    draw();panelShell(control,body);
   }
   function monthDays(value){
     const base=value?new Date(value+'T12:00:00'):new Date();
@@ -114,7 +211,7 @@
   function openDatePanel(control){
     const body=document.createElement('div');body.className='xixu-calendar';
     let shown=monthDays(control.value);
-    const draw=()=>{
+    const draw=(direction=0)=>{
       const first=new Date(shown.year,shown.month,1,12),start=(first.getDay()+6)%7;
       const last=new Date(shown.year,shown.month+1,0,12).getDate();
       const previous=new Date(shown.year,shown.month,0,12).getDate();
@@ -130,31 +227,60 @@
       const monthLabel=new Intl.DateTimeFormat('zh-CN',{month:'long',year:'numeric'}).format(first);
       body.innerHTML='<div class="xixu-calendar-nav"><button type="button" data-month="-1" aria-label="上个月">'+icon('chevron-left')+'</button><strong>'+monthLabel+'</strong><button type="button" data-month="1" aria-label="下个月">'+icon('chevron-right')+'</button></div><div class="xixu-calendar-week">'+['一','二','三','四','五','六','日'].map(d=>'<span>'+d+'</span>').join('')+'</div><div class="xixu-calendar-grid">'+cells.join('')+'</div><button type="button" class="xixu-calendar-today" data-today>今天</button>';
       icons();
-      body.querySelectorAll('[data-month]').forEach(button=>button.addEventListener('click',()=>{shown.month+=Number(button.dataset.month);if(shown.month<0){shown.month=11;shown.year--}if(shown.month>11){shown.month=0;shown.year++}draw()}));
+      if(direction){
+        body.querySelector('[data-month="'+direction+'"]')?.focus({preventScroll:true});
+        if(motionAllowed())body.querySelector('.xixu-calendar-grid').animate([
+          {opacity:.65,transform:'translateX('+(direction*14)+'px)'},{opacity:1,transform:'none'}
+        ],{duration:190,easing:smoothEase});
+      }
+      body.querySelectorAll('[data-month]').forEach(button=>button.addEventListener('click',()=>{shown.month+=Number(button.dataset.month);if(shown.month<0){shown.month=11;shown.year--}if(shown.month>11){shown.month=0;shown.year++}draw(Number(button.dataset.month))}));
       body.querySelectorAll('[data-date]').forEach(button=>button.addEventListener('click',()=>setControlValue(control,button.dataset.date)));
       body.querySelector('[data-today]').addEventListener('click',()=>setControlValue(control,localDay()));
     };
     panelShell(control,body);draw();
   }
   function openTimePanel(control){
-    const value=(control.value||'20:00').split(':').map(Number);let chosenHour=value[0],chosenMinute=Math.round(value[1]/5)*5%60;
     const body=document.createElement('div');body.className='xixu-time-picker';
-    const draw=()=>{
-      body.innerHTML='<div class="xixu-time-preview">'+String(chosenHour).padStart(2,'0')+'<span>:</span>'+String(chosenMinute).padStart(2,'0')+'</div>'+(control.required?'':'<button type="button" class="xixu-time-empty">不设置时间</button>')+'<h3>小时</h3><div class="xixu-time-grid xixu-hours">'+Array.from({length:24},(_,h)=>'<button type="button" data-hour="'+h+'" '+(h===chosenHour?'aria-pressed="true"':'')+'>'+String(h).padStart(2,'0')+'</button>').join('')+'</div><h3>分钟</h3><div class="xixu-time-grid">'+Array.from({length:12},(_,i)=>i*5).map(m=>'<button type="button" data-minute="'+m+'" '+(m===chosenMinute?'aria-pressed="true"':'')+'>'+String(m).padStart(2,'0')+'</button>').join('')+'</div><button type="button" class="xixu-control-done">完成</button>';
-      body.querySelectorAll('[data-hour]').forEach(button=>button.addEventListener('click',()=>{chosenHour=Number(button.dataset.hour);draw()}));
-      body.querySelectorAll('[data-minute]').forEach(button=>button.addEventListener('click',()=>{chosenMinute=Number(button.dataset.minute);draw()}));
-      body.querySelector('.xixu-time-empty')?.addEventListener('click',()=>setControlValue(control,''));
-      body.querySelector('.xixu-control-done').addEventListener('click',()=>setControlValue(control,String(chosenHour).padStart(2,'0')+':'+String(chosenMinute).padStart(2,'0')));
-    };
-    panelShell(control,body);draw();
+    const pad=n=>String(n).padStart(2,'0');
+    const segment=(label,max,placeholder)=>'<label class="xixu-clock-field"><span>'+label+'</span><input type="text" inputmode="numeric" autocomplete="off" maxlength="2" placeholder="'+placeholder+'" aria-label="'+label+'" data-max="'+max+'"></label>';
+    body.innerHTML='<div class="xixu-clock-face">'+segment('小时',23,'时')+'<span aria-hidden="true">:</span>'+segment('分钟',59,'分')+'</div>'+
+      '<div class="xixu-time-grid" aria-label="快捷分钟">'+Array.from({length:12},(_,i)=>'<button type="button" data-minute="'+i*5+'" aria-label="'+i*5+' 分">'+pad(i*5)+'</button>').join('')+'</div>'+
+      '<div class="xixu-clock-actions">'+(control.required?'':'<button type="button" class="xixu-time-empty">不设置时间</button>')+'<button type="button" class="xixu-control-done">完成</button></div>';
+    const [hour,minute]=body.querySelectorAll('input'),done=body.querySelector('.xixu-control-done');
+    const [h='',m='']=(control.value||'').split(':');hour.value=h;minute.value=m;
+    const validate=field=>/^\d{1,2}$/.test(field.value)&&Number(field.value)<=Number(field.dataset.max);
+    const value=()=>pad(hour.value)+':'+pad(minute.value);
+    function refresh(){
+      for(const field of [hour,minute])field.setAttribute('aria-invalid',String(Boolean(field.value)&&!validate(field)));
+      done.disabled=!validate(hour)||!validate(minute);
+      for(const btn of body.querySelectorAll('[data-minute]'))btn.setAttribute('aria-pressed',String(validate(minute)&&Number(minute.value)===Number(btn.dataset.minute)));
+    }
+    for(const field of [hour,minute]){
+      field.addEventListener('focus',()=>field.select());
+      field.addEventListener('input',()=>{field.value=field.value.normalize('NFKC');refresh()});
+      field.addEventListener('blur',()=>{if(validate(field))field.value=pad(field.value)});
+      field.addEventListener('keydown',event=>{
+        if(event.key!=='Enter'||event.isComposing||event.keyCode===229)return;
+        event.preventDefault();
+        if(field===hour&&validate(hour))minute.focus();else if(field===minute&&!done.disabled)done.click();
+      });
+    }
+    body.addEventListener('click',event=>{
+      const btn=event.target.closest('button');if(!btn)return;
+      if(btn.hasAttribute('data-minute')){minute.value=pad(btn.dataset.minute);refresh()}
+      else if(btn===done&&!done.disabled)setControlValue(control,value());
+      else if(btn.classList.contains('xixu-time-empty'))setControlValue(control,'');
+    });
+    refresh();panelShell(control,body);
   }
   function enhanceNativeControls(){
     main.querySelectorAll('select,input[type="date"],input[type="time"]').forEach(control=>{
-      if(control.dataset.xixuEnhanced)return;control.dataset.xixuEnhanced='true';control.classList.add('xixu-native-control');
+      if(control.dataset.xixuEnhanced||control.disabled||control.readOnly)return;control.dataset.xixuEnhanced='true';control.classList.add('xixu-native-control');
       const trigger=document.createElement('button');trigger.type='button';trigger.className='xixu-control-trigger '+(control.id==='tide-week-select'?'xixu-week-trigger':'');
       trigger.innerHTML='<span></span>'+icon(control.tagName==='SELECT'?'chevron-down':control.type==='date'?'calendar-days':'clock');
       trigger.querySelector('span').textContent=selectedText(control);
       trigger.setAttribute('aria-label',controlTitle(control));
+      trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-expanded','false');
       trigger.addEventListener('pointerdown',event=>event.preventDefault());
       trigger.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();control.tagName==='SELECT'?openSelectPanel(control):control.type==='date'?openDatePanel(control):openTimePanel(control)});
       control.insertAdjacentElement('afterend',trigger);
@@ -191,9 +317,6 @@
     });
   }
 
-  function stopLeaving() {
-    if(leavingLayer){leavingLayer.remove();leavingLayer=null;}
-  }
   function motionAllowed(){return !motionPreference.matches && typeof Element.prototype.animate==='function';}
   let pendingDelightCue=null;
   function captureMotionBox(element){
@@ -203,6 +326,46 @@
   function queueDelightCue(type,payload={}){
     if(type==='agent-commit'&&!payload.from)payload={...payload,from:captureMotionBox(main.querySelector('.xixu-agent-action,.xixu-agent-answer'))};
     pendingDelightCue={type,payload};
+  }
+  function taskCountHtml(count){
+    return '<span class="xixu-task-count" data-count="'+count+'"><span>'+count+'</span></span>';
+  }
+
+  function renderWithTaskCountTransition(){
+    const previous=main.querySelector('.xixu-task-count')?.dataset.count;
+    render();
+    const counter=main.querySelector('.xixu-task-count');
+    if(previous==null || !counter || !motionAllowed())return;
+    const current=counter.dataset.count;
+    if(previous===current)return;
+
+    // Keep the accessible value current and roll only the digits that changed.
+    let split=0;
+    if(previous.length===current.length){
+      while(previous[split]===current[split])split++;
+    }
+    const overlay=document.createElement('span');
+    overlay.className='xixu-count-overlay';
+    overlay.setAttribute('aria-hidden','true');
+    overlay.textContent=current.slice(0,split);
+    const slot=document.createElement('span');
+    slot.className='xixu-count-slot';
+    overlay.append(slot);
+    const outgoing=document.createElement('span'),incoming=document.createElement('span');
+    outgoing.textContent=previous.slice(split);
+    incoming.textContent=current.slice(split);
+    slot.append(outgoing,incoming);
+    counter.firstElementChild.style.opacity='0';
+    counter.append(overlay);
+    const distance=Number(current)<Number(previous)?'65%':'-65%';
+    const opposite=distance==='65%'?'-65%':'65%';
+    const timing={duration:225,easing:'cubic-bezier(.22,.76,.26,1)',fill:'both'};
+    const exit=outgoing.animate([{transform:'none',opacity:1},{transform:'translateY('+distance+')',opacity:0}],timing);
+    const enter=incoming.animate([{transform:'translateY('+opposite+')',opacity:0},{transform:'none',opacity:1}],timing);
+    Promise.allSettled([enter.finished,exit.finished]).then(()=>{
+      counter.firstElementChild.style.opacity='';
+      overlay.remove();
+    });
   }
   function motionItem(id){
     return [...main.querySelectorAll('[data-id],[data-toggle]')].find(element=>element.dataset.id===id||element.dataset.toggle===id)||null;
@@ -221,10 +384,7 @@
   function playDelightCue(){
     const cue=pendingDelightCue;pendingDelightCue=null;if(!cue||!motionAllowed())return;
     const payload=cue.payload||{};
-    if(cue.type==='complete'){
-      addTransientClass(main.querySelector('.xixu-day-progress,.xixu-agenda-overview'),'xixu-cue-progress');
-      if(payload.allDone)addTransientClass(main.querySelector('.xixu-home-section-head,.tide-heading'),'xixu-cue-day-complete',900);
-    }else if(cue.type==='task-created'){
+    if(cue.type==='task-created'){
       const target=motionItem(payload.id);addTransientClass(target,'xixu-cue-insert');
       flyMotionReceipt(payload.from,captureMotionBox(target)||captureMotionBox(nav.querySelector('[data-page="'+(payload.page||'agenda')+'"]')),payload.label||'已加入日程','is-task');
     }else if(cue.type==='note-saved'){
@@ -315,7 +475,6 @@
   }
   function paintMain(html) {
     const subScene=page==='agenda'?agendaMode:page==='timetable'?(tableMode==='plan'?[tableMode,planMonday].join(':'):[week,tableMode,day].join(':')):'';
-    const subPosition=page==='agenda'?['all','exam','done'].indexOf(agendaMode):page==='timetable'?(tableMode==='plan'?Math.floor(Date.parse(planMonday)/604800000):week*20+(tableMode==='day'?10+day:0)):0;
     const scene=page+'|'+(panel?.kind||'')+'|'+(panel?.id||panel?.index||'')+'|'+(panel?'':subScene);
     if(html===renderedHtml && scene===renderedScene)return;
     cancelActiveSwipe();
@@ -323,11 +482,14 @@
     const routeChanged=scene!==renderedScene, switchingTab=renderedPage!==page&&!panel, connectedCommit=connectedSwipeCommit;
     connectedSwipeCommit=false;
     const oldView=main.firstElementChild;
-    const previousPositions=!routeChanged&&motionAllowed()?itemPositions():new Map();
-    const direction=switchingTab?Math.sign(tabOrder.indexOf(page)-tabOrder.indexOf(renderedPage))||1:panel?1:Math.sign(subPosition-renderedSubPosition)||-1;
+    const animate=motionAllowed();
+    const onCalendar=animate&&!routeChanged&&!panel&&page==='today';
+    const oldSelection=onCalendar&&oldView?.querySelector('.xixu-day-selection');
+    const movingDay=oldSelection&&oldSelection.parentElement.dataset.date!==selectedDay;
+    const calendarLeft=movingDay?oldSelection.getBoundingClientRect().left:null;
+    const previousPositions=!routeChanged&&animate&&panel?.kind!=='agent'?itemPositions():new Map();
     const hadScene=Boolean(renderedScene);
     if(switchingTab&&renderedPage)tabScroll.set(renderedPage,window.scrollY);
-    stopLeaving();
     viewAnimation?.cancel();viewAnimation=null;
     closeControlPanel();
     const patchedAgent=!routeChanged&&panel?.kind==='agent'&&patchAgentView(oldView,html);
@@ -338,12 +500,19 @@
     requestAnimationFrame(playDelightCue);
     if(switchingTab)window.scrollTo({top:tabScroll.get(page)||0,behavior:'instant'});
     else if(panel&&routeChanged)window.scrollTo({top:0,behavior:'instant'});
-    if(routeChanged&&hadScene&&motionAllowed()&&(switchingTab||panel)&&!connectedCommit&&panel?.kind!=='agent'){
-      const offset=switchingTab?18:10;
-      viewAnimation=main.firstElementChild.animate([
-        {transform:switchingTab?'translate3d('+(direction*offset)+'px,0,0)':'translate3d(0,'+offset+'px,0)'},
-        {transform:'translate3d(0,0,0)'}
-      ],{duration:switchingTab?slideDuration:240,easing:smoothEase});
+    const changedChat=!routeChanged&&panel?.kind==='agent'&&!patchedAgent;
+    if(animate&&hadScene&&!connectedCommit&&(switchingTab||routeChanged&&(panel||renderedPanel)||changedChat)){
+      const chat=panel?.kind==='agent';
+      // The chat workspace is fixed to the viewport. Move its content only so
+      // the keyboard, toolbar and composer stay anchored during a transition.
+      const surface=chat?main.querySelector('.xixu-agent-chat-content'):main.firstElementChild;
+      const returning=renderedPanel&&(!panel||panel===renderedParent);
+      const direction=switchingTab?Math.sign(swipeTabs.indexOf(page)-swipeTabs.indexOf(renderedPage)):returning?-1:1;
+      const offset=switchingTab?24:16;
+      const start=chat?'translate3d(0,8px,0)':'translate3d('+direction*offset+'px,0,0)';
+      if(surface)viewAnimation=surface.animate([
+        {opacity:chat ? 0.84 : 0.92,transform:start},{opacity:1,transform:'none'}
+      ],{duration:switchingTab?slideDuration:chat?200:240,easing:smoothEase});
     } else if(!routeChanged&&previousPositions.size){
       // Only changed rows move; checking a task no longer fades the whole page.
       main.querySelectorAll('.tide-task,.tide-deadline-row,.tide-course-card').forEach(el=>{
@@ -353,7 +522,15 @@
         if(Math.abs(dy)>1&&Math.abs(dy)<innerHeight)el.animate([{transform:'translateY('+dy+'px)'},{transform:'translateY(0)'}],{duration:230,easing:smoothEase});
       });
     }
-    renderedScene=scene;renderedPage=page;renderedHtml=html;renderedSubPosition=subPosition;
+    if(calendarLeft!==null){
+      const marker=main.querySelector('.xixu-day-selection');
+      const oldWeek=oldSelection.closest('.xixu-home-week').firstElementChild.dataset.date;
+      if(marker&&marker.closest('.xixu-home-week').firstElementChild.dataset.date===oldWeek){
+        const distance=calendarLeft-marker.getBoundingClientRect().left;
+        if(Math.abs(distance)>1)marker.animate([{transform:'translateX('+distance+'px)'},{transform:'none'}],{duration:240,easing:smoothEase});
+      }
+    }
+    renderedScene=scene;renderedPage=page;renderedHtml=html;renderedPanel=panel;renderedParent=previousPanel;
     syncBackState();
   }
   function positionNavMarker(){
@@ -378,7 +555,6 @@
     positionNavMarker();
     requestAnimationFrame(syncHyaliteGlass);
   }
-  const swipeTabs=['today','agenda','timetable','notes'];
   let swipeStart=null,swipeSettling=false,settlingSwipe=null,suppressSwipeClickUntil=0,wheelSwipe=0,wheelSwipeTimer=null;
   main.style.touchAction='pan-y pinch-zoom';
   function primaryPageHtml(name){
@@ -481,14 +657,13 @@
     if(event.target.closest('input,textarea,select,[contenteditable="true"]'))return;
     if(swipeStart)cancelActiveSwipe();
     resetSwipeArtifacts();
-    viewAnimation?.cancel();viewAnimation=null;
     const view=main.querySelector(':scope > .tide-view:not(.xixu-adjacent-view)');if(!view)return;
     swipeStart={id:event.pointerId,x:event.clientX,y:event.clientY,lastX:event.clientX,time:performance.now(),axis:'',view,width:view.getBoundingClientRect().width,dx:0,direction:0,target:null,preview:null,previewDirection:0};
   },{passive:true});
   main.addEventListener('pointermove',event=>{
     const state=swipeStart;if(!state||event.pointerId!==state.id)return;
     const dx=event.clientX-state.x,dy=event.clientY-state.y;state.lastX=event.clientX;
-    if(!state.axis&&Math.max(Math.abs(dx),Math.abs(dy))>8){state.axis=Math.abs(dx)>Math.abs(dy)*1.12?'horizontal':'vertical';if(state.axis==='horizontal')try{main.setPointerCapture(event.pointerId)}catch(_){}}
+    if(!state.axis&&Math.max(Math.abs(dx),Math.abs(dy))>8){state.axis=Math.abs(dx)>Math.abs(dy)*1.12?'horizontal':'vertical';if(state.axis==='horizontal'){viewAnimation?.cancel();viewAnimation=null;try{main.setPointerCapture(event.pointerId)}catch(_){}}}
     if(state.axis!=='horizontal')return;
     event.preventDefault();document.getSelection()?.removeAllRanges();suppressSwipeClickUntil=performance.now()+420;
     state.view.style.willChange='transform';nav.classList.add('xixu-nav-dragging');
@@ -517,5 +692,5 @@
   },true);
   const navResize = new ResizeObserver(positionNavMarker);navResize.observe(nav);
   motionPreference.addEventListener('change',()=>{
-    if(motionPreference.matches){stopLeaving();viewAnimation?.cancel();main.getAnimations({subtree:true}).forEach(a=>a.cancel());}
+    if(motionPreference.matches){viewAnimation?.cancel();root.getAnimations({subtree:true}).forEach(a=>a.cancel());}
   });

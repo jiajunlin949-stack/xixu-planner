@@ -60,6 +60,15 @@
       catch(error){knowledgeMessage=error.message}render();
     }else if(action==='knowledge-disconnect'){
       window.XixuKnowledge?.disconnect?.();knowledgeMessage='已移除本机配对信息；电脑端也可撤销该设备。';render();
+    }else if(action==='knowledge-page'){
+      const [document_id,version,asset,page]=String(button.dataset.id||'').split(':');
+      try{
+        const result=await knowledgeCall('page-thumbnail',{document_id,version,asset,page:Number(page)});
+        const dialog=document.createElement('dialog'),image=new Image(),close=document.createElement('button');
+        image.src='data:image/jpeg;base64,'+result.jpeg;image.alt=button.textContent;image.style.maxWidth='80vw';image.style.maxHeight='70vh';
+        close.textContent='关闭';close.onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+        dialog.append(image,close);root.append(dialog);dialog.showModal();
+      }catch(error){notify(error.message)}
     }else if(action==='knowledge-source'){
       const [document_id,version,start,end]=String(button.dataset.id||'').split(':');
       try{const result=await knowledgeCall('excerpt',{document_id,version,start:Number(start),end:Number(end)});const dialog=document.createElement('dialog'),title=document.createElement('h3'),text=document.createElement('pre'),close=document.createElement('button');title.textContent=result.title||'电脑原文';text.textContent=result.text||'';text.style.whiteSpace='pre-wrap';close.textContent='关闭';close.onclick=()=>{dialog.close();dialog.remove()};dialog.append(title,text,close);root.append(dialog);dialog.showModal()}

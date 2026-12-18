@@ -1,4 +1,5 @@
 """Personal companion API. No account scraping or private corpus is bundled."""
+import base64
 import json
 import os
 import secrets
@@ -22,6 +23,8 @@ from .originals import Originals, MAX_FILE, MAX_CHAT_FILE
 from .security import Devices
 from .store import Store
 from .vectors import Retriever
+from .page_search import PageSearch
+from fastapi.responses import Response
 from .intelligence import Suggestions, tool_manifest
 from .privacy import Approvals, RedactionPolicy
 from .telemetry import Telemetry
@@ -37,7 +40,16 @@ class Search(Body):
     limit: int = Field(default=6, ge=1, le=12)
 
 
+class PageReference(Body):
+    document_id: str = Field(pattern=r'^[a-f0-9]{64}$')
+    version: str = Field(pattern=r'^[a-f0-9]{64}$')
+    asset: str = Field(pattern=r'^[a-f0-9]{64}$')
+    page: int = Field(ge=1, le=500)
+
+
 class PublicWebSearch(Search):
+    review_query: bool = False
+    destination: str | None = Field(default=None, max_length=500)
     approved: Literal[True]
 
 
@@ -46,6 +58,8 @@ class PrivacyTerms(Body):
 
 
 class WebSearchSettings(Body):
+    provider: Literal['brave', 'searxng'] = 'brave'
+    port: int = Field(default=8080, ge=1, le=65535)
     enabled: bool = False
     api_key: str | None = Field(default=None, max_length=500)
     clear_key: bool = False
@@ -138,6 +152,7 @@ def create_app(data_dir=None, *, token=None, mode='extended', backend='milvus', 
     originals = Originals(directory / 'originals')
     sync = NoteSync(store, originals)
     retriever = Retriever(store, directory / 'models', semantic, backend)
+    pages = PageSearch(store, originals)
     model = ModelClient(settings)
     redaction = RedactionPolicy(directory)
     web_search = WebSearch(directory, settings.vault, redaction.apply)
@@ -244,12 +259,14 @@ def create_app(data_dir=None, *, token=None, mode='extended', backend='milvus', 
 
     @app.put('/v1/settings/web-search', dependencies=[Depends(owner)])
     def save_web_search(body: WebSearchSettings):
-        return web_search.save(body.enabled, body.api_key, body.clear_key)
+        return web_search.save(body.enabled, body.api_key, body.clear_key, body.provider, body.port)
 
     @app.post('/v1/tools/search-web')
     async def search_web(body: PublicWebSearch, principal=Depends(authenticated)):
         started = time.monotonic()
-        result = await web_search.search(body.query, body.limit)
+        result = await web_search.search(body.query, body.limit, body.destination, body.review_query)
+        if result.get('requires_review'):
+            return result
         telemetry.record('public-web-search', started, len(result['results']), confirmed=True)
         return result
 
@@ -259,7 +276,7 @@ def create_app(data_dir=None, *, token=None, mode='extended', backend='milvus', 
             raise ValueError('问题不能为空。')
         started = time.monotonic()
         result = retriever.search(body.query, body.limit)
-        telemetry.record(result['strategy'], started, len(result['results']))
+        telemetry.record(result['strategy'], started, len(result['results']), timings=result.get('timings'))
         return result
 
     @app.get('/v1/sources/{document_id}/excerpt')
@@ -285,9 +302,11 @@ def create_app(data_dir=None, *, token=None, mode='extended', backend='milvus', 
     async def prepare_chat(body: Chat, principal=Depends(authenticated)):
         if not body.query.strip() or sum(len(value) for value in body.local_context) > 5000:
             raise ValueError('本机上下文超出范围。')
+        started = time.monotonic()
         result = await run_in_threadpool(retriever.search, body.query, body.limit)
-        prepared = approvals.prepare(principal['id'], settings.public(), body.query, result['results'], body.local_context, result['temporal'])
-        return {**prepared, 'source_refs': result['results'], 'model_configured': settings.public()['key_configured'], 'answer_generated': False}
+        telemetry.record(result['strategy'], started, len(result['results']), timings=result.get('timings'))
+        prepared = await run_in_threadpool(approvals.prepare, principal['id'], settings.public(), body.query, result['results'], body.local_context, result['temporal'])
+        return {**prepared, 'retrieval_warning': result['warning'], 'source_refs': result['results'], 'model_configured': settings.public()['key_configured'], 'answer_generated': False}
 
     def consume_approval(body, principal):
         try:
@@ -312,11 +331,14 @@ def create_app(data_dir=None, *, token=None, mode='extended', backend='milvus', 
         prompt, sources = consume_approval(body, principal)
         async def events():
             started, outcome = time.monotonic(), 'cancelled'
+            timings = {}
             try:
                 yield 'data: ' + json.dumps({'type': 'sources', 'sources': sources}, ensure_ascii=False) + '\n\n'
                 async for event in model.stream(prompt):
                     if await request.is_disconnected():
                         return
+                    if event['type'] == 'delta' and event.get('text') and 'first_text_ms' not in timings:
+                        timings['first_text_ms'] = int(1000*(time.monotonic()-started))
                     if event['type'] == 'done':
                         outcome = 'completed'
                     yield 'data: ' + json.dumps(event, ensure_ascii=False) + '\n\n'
@@ -324,7 +346,7 @@ def create_app(data_dir=None, *, token=None, mode='extended', backend='milvus', 
                 outcome = 'failed'
                 yield 'data: ' + json.dumps({'type': 'error', 'message': str(exc)}, ensure_ascii=False) + '\n\n'
             finally:
-                telemetry.record('cloud-stream', started, len(sources), True, outcome)
+                telemetry.record('cloud-stream', started, len(sources), True, outcome, timings)
         return StreamingResponse(events(), media_type='text/event-stream', headers={'X-Accel-Buffering': 'no'})
 
     @app.get('/v1/suggestions', dependencies=[Depends(authenticated)])
@@ -380,6 +402,37 @@ def create_app(data_dir=None, *, token=None, mode='extended', backend='milvus', 
         result = sync.commit(principal['id'], body.session)
         tasks.add_task(retriever.sync)
         return result
+
+    @app.post('/v1/pages/index', dependencies=[Depends(owner)])
+    def index_pages():
+        return pages.build()
+
+    @app.post('/v1/pages/search')
+    def search_pages(body: Search, principal=Depends(authenticated)):
+        if not body.query.strip():
+            raise ValueError('请描述你要找的原页。')
+        scope = principal['id'] if principal['role'] == 'device' else None
+        return pages.search(body.query, body.limit, scope)
+
+    @app.post('/v1/pages/thumbnail')
+    def page_thumbnail(body: PageReference, principal=Depends(authenticated)):
+        try:
+            image = pages.preview(body.document_id, body.version, body.asset, body.page,
+                                  principal['id'] if principal['role'] == 'device' else None)
+        except KeyError:
+            raise HTTPException(404, '原页已变更，请重新检索。')
+        except ImportError:
+            raise HTTPException(503, '请安装电脑端页面检索依赖。')
+        return {'jpeg': base64.b64encode(image).decode('ascii')}
+
+    @app.get('/v1/pages/{document_id}/{version}/{asset}/{number}', dependencies=[Depends(owner)])
+    def preview_page(document_id: str, version: str, asset: str, number: int):
+        try:
+            return Response(pages.preview(document_id, version, asset, number), media_type='image/jpeg')
+        except KeyError:
+            raise HTTPException(404, '原页已变更，请重新检索。')
+        except ImportError:
+            raise HTTPException(503, '请安装电脑端页面检索依赖。')
 
     @app.post('/v1/index', dependencies=[Depends(owner)])
     def index_now():

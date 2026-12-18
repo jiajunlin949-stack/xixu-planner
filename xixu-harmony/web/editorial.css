@@ -133,7 +133,7 @@ html,body{background:#f0f2f8}
 
 #tide-planner .xixu-agenda-overview{display:grid;grid-template-columns:auto auto 1fr;align-items:end;gap:10px;margin:-5px 0 18px;padding-bottom:14px;border-bottom:1px solid rgba(73,89,125,.14)}
 #tide-planner .xixu-agenda-overview strong{font-size:52px;font-weight:300;line-height:.86;color:var(--scene-ink)}
-#tide-planner .xixu-agenda-overview span{padding-bottom:3px;color:#6f7b91;font-size:11px}
+#tide-planner .xixu-agenda-overview>span{padding-bottom:3px;color:#6f7b91;font-size:11px}
 #tide-planner .xixu-agenda-overview i{align-self:center;height:1px;margin-left:8px;background:linear-gradient(90deg,#d8ddeb,transparent)}
 #tide-planner .tide-switch{padding:4px;border:1px solid var(--prism-border);border-radius:14px;background:linear-gradient(105deg,rgba(var(--scene-tint),.1),rgba(255,255,255,.7),rgba(var(--prism-violet),.1))}
 #tide-planner .xixu-switch-marker{border-color:rgba(255,255,255,.9);border-radius:10px;background:linear-gradient(135deg,rgba(255,255,255,.94),rgba(var(--scene-tint),.35));box-shadow:0 3px 9px rgba(103,111,160,.07)}
@@ -418,3 +418,71 @@ html,body{background:#f0f2f8}
 }
 #tide-planner.xixu-mobile-material .tide-grid-cell.is-now,
 #tide-planner.xixu-mobile-material .tide-lesson.is-now button{animation:none}
+
+/* Pickers share a fixed header and independently scrolling content on both layouts. */
+#tide-planner .xixu-control-layer{
+  padding:0 max(6px,env(safe-area-inset-right)) 0 max(6px,env(safe-area-inset-left));
+}
+#tide-planner .xixu-control-scrim{touch-action:none}
+#tide-planner .xixu-control-panel{
+  display:flex;flex-direction:column;overflow:hidden;min-height:0;
+  max-height:min(84dvh,720px);padding:0;border-radius:26px 26px 0 0;
+  background-color:var(--tide-surface,#f0f4fa);outline:none;
+}
+#tide-planner .xixu-control-head{
+  flex:none;position:relative;top:auto;margin:0;padding:24px 18px 10px;
+  border-bottom:1px solid rgba(111,129,161,.15);touch-action:none;user-select:none;
+}
+#tide-planner .xixu-control-head:before{
+  content:"";position:absolute;top:9px;left:calc(50% - 17px);width:34px;height:4px;
+  background:currentColor;opacity:.24;border-radius:4px;
+}
+#tide-planner .xixu-control-body{
+  min-height:0;overflow:auto;overscroll-behavior:contain;
+  padding:12px 16px max(18px,env(safe-area-inset-bottom));
+}
+#tide-planner .xixu-picker-search{
+  width:100%;min-height:42px;margin:0 0 10px;padding:8px 12px;
+  border:1px solid var(--tide-line,#cfdae4);border-radius:12px;color:var(--tide-ink);background:rgba(255,255,255,.8)
+}
+#tide-planner .xixu-choice-list .xixu-choice{
+  position:relative;min-height:44px;padding:10px 38px 10px 12px;border-radius:12px;overflow-wrap:anywhere;
+}
+#tide-planner .xixu-choice-list .xixu-choice[aria-pressed=true]:after{
+  content:"";position:absolute;right:16px;top:calc(50% - 5px);width:5px;height:9px;
+  border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)
+}
+@media(min-width:840px){
+  #tide-planner .xixu-control-layer{align-items:center;padding:20px}
+  #tide-planner .xixu-control-panel{border-radius:22px;width:min(100%,480px)}
+  #tide-planner .xixu-control-head{padding:14px 18px 10px;touch-action:auto}
+  #tide-planner .xixu-control-head:before{display:none}
+}
+
+#tide-planner .xixu-calendar-grid button{
+  position:relative;aspect-ratio:auto;min-height:40px;background:transparent;border:0;border-radius:14px;
+  font-variant-numeric:tabular-nums;color:var(--tide-ink)
+}
+#tide-planner .xixu-calendar-grid button[aria-pressed=true]{
+  background:var(--scene-ink,#435d88);color:white;box-shadow:none
+}
+#tide-planner .xixu-calendar-grid button.is-today:after{
+  content:"";position:absolute;bottom:4px;left:calc(50% - 2px);width:4px;height:4px;
+  border-radius:50%;background:#b64d59
+}
+#tide-planner .xixu-calendar-grid button.is-today[aria-pressed=true]:after{background:#ffd3d6}
+
+#tide-planner .xixu-clock-face{
+  display:flex;gap:10px;align-items:flex-end;justify-content:center;padding:8px 0 18px;
+}
+#tide-planner .xixu-clock-field{display:grid;gap:5px;text-align:center;color:var(--tide-muted);font-size:12px}
+#tide-planner .xixu-clock-field input{
+  box-sizing:border-box;width:2.6em;max-width:28vw;height:1.55em;padding:0 5px;border:1px solid rgba(109,132,163,.25);
+  border-radius:14px;background:rgba(255,255,255,.65);color:var(--tide-ink);text-align:center;
+  line-height:1.2;font-family:inherit;font-size:clamp(28px,9vw,38px);font-weight:600;font-variant-numeric:tabular-nums
+}
+#tide-planner .xixu-clock-field input:focus-visible{outline:2px solid var(--scene-ink,#425d86);outline-offset:1px}
+#tide-planner .xixu-clock-face>span{align-self:flex-end;margin-bottom:.28em;font-size:28px;color:var(--tide-muted)}
+#tide-planner .xixu-clock-actions{display:flex;align-items:center;gap:10px;margin-top:16px}
+#tide-planner .xixu-clock-actions button{flex:1;margin:0;min-height:44px}
+#tide-planner .xixu-clock-actions button:disabled{opacity:.5}

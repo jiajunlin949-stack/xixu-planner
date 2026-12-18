@@ -11,6 +11,7 @@ import { consumeStartupRoute, registerStartupRouteHandler, setStartupRoute, unre
 import { NoteArchive } from '../common/NoteArchive';
 import { KnowledgeBridge } from '../common/KnowledgeBridge';
 import { ModelGateway } from '../common/ModelGateway';
+import { VoiceBridge } from '../common/VoiceBridge';
 import { BackupBridge } from '../common/BackupBridge';
 
 // Git experiment: first modification of Index.ets
@@ -497,6 +498,7 @@ struct Index {
   private bridgesRegistered: boolean = false;
   private storage: LocalStore = new LocalStore();
   private models: ModelGateway = new ModelGateway(this.controller);
+  private voice: VoiceBridge = new VoiceBridge(this.controller);
   private backups: BackupBridge = new BackupBridge(this.controller);
   private knowledge: KnowledgeBridge = new KnowledgeBridge(this.controller);
   private ocr: OcrBridge = new OcrBridge(this.controller);
@@ -518,9 +520,10 @@ struct Index {
     if (this.bridgesRegistered) { return; }
     try {
       this.controller.registerJavaScriptProxy(this.storage, 'XixuStore', ['read', 'save', 'cloudStatus']);
-      this.controller.registerJavaScriptProxy(this.models, 'XixuModels', ['publicConfig', 'save', 'start', 'cancel']);
+      this.controller.registerJavaScriptProxy(this.models, 'XixuModels', ['publicConfig', 'save', 'start', 'cancel', 'listModels', 'testModel']);
       this.controller.registerJavaScriptProxy(this.knowledge, 'XixuKnowledge', ['status', 'call', 'disconnect', 'cancel']);
       this.controller.registerJavaScriptProxy(this.backups, 'XixuBackup', ['beginWrite', 'writeChunk', 'save', 'choose', 'readRange', 'close']);
+      this.controller.registerJavaScriptProxy(this.voice, 'XixuVoice', ['start', 'stop', 'cancel', 'installed']);
       this.controller.registerJavaScriptProxy(this.ocr, 'XixuOCR', ['status', 'recognize', 'recognizeAssessment', 'recognizeAssistant', 'recognizeDocumentPage']);
       this.controller.registerJavaScriptProxy(this.reminders, 'XixuReminder', ['status', 'enable', 'sync']);
       this.controller.registerJavaScriptProxy(this.files, 'XixuFile', ['begin', 'readChunk', 'readRange', 'finish']);
@@ -550,12 +553,15 @@ struct Index {
     this.backups.initialize(context);
     this.reminders.initialize(context);
     this.browser.initialize(context);
+    this.voice.initialize(context);
     this.ocr.initialize();
     registerStartupRouteHandler(() => { this.applyStartupRoute(); });
     setTimeout(() => { this.applyStartupRoute(); }, 400);
   }
 
-  aboutToDisappear(): void { unregisterStartupRouteHandler(); this.files.finish(); this.archive.close(); this.models.close(); this.knowledge.close(); this.backups.close(); this.ocr.release(); }
+  onPageHide(): void { this.voice.hide(); }
+
+  aboutToDisappear(): void { this.voice.cancel(); unregisterStartupRouteHandler(); this.files.finish(); this.archive.close(); this.models.close(); this.knowledge.close(); this.backups.close(); this.ocr.release(); }
 
   build() {
     Column() {

@@ -79,11 +79,14 @@
         if(!dates.length){const detail=line.match(/(地点|教室|考场|范围)\s*[:：]?\s*(.{1,100})/);if(detail){field=detail[1]==='范围'?'scope':'location';dates=detail[2].split(/[，,]?\s*(?:现|现在|已经)?(?:改为|改到|调整为|更正为)/).map(item=>item.replace(/^[，,:：\s]+|[，,:：\s]+$/g,'')).filter(Boolean)}}if(!dates.length)continue;
         const knownCourse=linkableCourses().find(item=>line.includes(item.name)),subject=line.replace(/(?:(?:\d{4})年)?\d{1,2}月\d{1,2}(?:日|号)?/g,'').split(/改为|改到|延期|推迟|更正|调整|原定|定于|在|时间|截止|地点|教室|考场|范围/)[0].replace(/[，。:：\s]/g,'');
         if(subject.length<3&&!knownCourse)continue;
-        claims.push({ref,subject:subject||knownCourse.name,field,at,dates,changed:/改为|改到|延期|推迟|更正/.test(line),evidence:line.trim()});
+        const normalized=normalizeSpokenScheduleText(line);
+        const revisedDate=normalized.match(/(?:改为|改到|延期至|推迟到|调整为|更正为)\s*((?:\d{4}年)?\d{1,2}月\d{1,2}(?:日|号)?)/);
+        const revisedValue=dates.length===2&&(field==='date'?revisedDate?.[1]:dates[1]);
+        claims.push({ref,subject:subject||knownCourse.name,field,at,dates,revisedValue,evidence:line.trim()});
       }
     }
     const groups=new Map();for(const claim of claims){const key=assistantTopic(claim.subject)+'|'+claim.field;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(claim)}
-    return [...groups.values()].filter(group=>new Set(group.flatMap(item=>item.dates)).size>1).map(group=>({subject:group[0].subject,claims:group.slice().sort((a,b)=>(Date.parse(a.at)||0)-(Date.parse(b.at)||0)),status:group.length===1&&group[0].changed&&group[0].dates.length>1?'explicit_revision_in_source':'needs_scope_confirmation'}));
+    return [...groups.values()].filter(group=>new Set(group.flatMap(item=>item.dates)).size>1).map(group=>({subject:group[0].subject,claims:group.slice().sort((a,b)=>(Date.parse(a.at)||0)-(Date.parse(b.at)||0)),status:group.length===1&&group[0].revisedValue?'explicit_revision_in_source':'needs_scope_confirmation'}));
   }
   let temporalReviewGroups=null;
   function temporalFingerprint(claim){return assistantStable({source:claim.ref.documentId||claim.ref.id,version:claim.ref.baseVersionHash||claim.ref.id,at:claim.at,field:claim.field,evidence:claim.evidence})}
@@ -91,15 +94,31 @@
     const fingerprints=group.claims.map(temporalFingerprint).sort();
     return (assistantState().temporalResolutions||[]).slice().reverse().find(item=>item.subject===group.subject&&item.field===group.claims[0].field&&assistantStable(item.fingerprints)===assistantStable(fingerprints));
   }
+  function assistantTemporalQuery(query){
+    return /后来|改了|改期|延期|最新(?:通知|安排|日期|时间)|以.*为准|最后是哪天|改到哪天/.test(query)&&!agentMutationIntent(query);
+  }
   function assistantTemporalAnswer(query,refs){
-    if(!/后来|改了|改期|延期|最新|什么时候|冲突|以.*为准/.test(query))return null;
+    if(!assistantTemporalQuery(query)&&!(/什么时候|冲突/.test(query)&&!agentMutationIntent(query)))return null;
     const groups=assistantTemporalClaims(refs);if(!groups.length)return null;
     const unresolved=groups.some(group=>!temporalResolution(group));
-    return {answer:groups.map(group=>{
-      const decision=temporalResolution(group),sources=group.claims.map(claim=>'• '+(claim.at||'原始时间未知')+'：'+claim.evidence).join('\n');
-      if(decision)return '“'+group.subject+'”当前按你核对的“'+decision.scope+'”处理：'+decision.value+'。\n核对时间：'+decision.at+'；保留的新旧出处：\n'+sources+'\n来源内容若变化，会重新请求核对。尚未替你改日程。';
-      return '“'+group.subject+'”有不同通知内容：\n'+sources+(group.status==='explicit_revision_in_source'?'\n本条明确写了从“'+group.claims[0].dates[0]+'”改为“'+group.claims[0].dates.at(-1)+'”。':'\n请核对是否同一次事项、班级或批次，并选择哪条为准。')+'尚未替你修改日程。';
-    }).join('\n\n'),refs,action:unresolved?{type:'review_temporal',groups}:{type:'none'},source:'local',tool:'temporal_sources'};
+    const history=[],citation=(claim)=>' ['+(refs.indexOf(claim.ref)+1)+']';
+    const answer=groups.map(group=>{
+      const decision=temporalResolution(group);
+      for(const claim of group.claims)history.push((claim.at?claim.at.slice(0,10)+' · ':'')+claim.evidence+citation(claim));
+      if(decision){
+        const chosen=group.claims.find(claim=>temporalFingerprint(claim)===decision.chosen);
+        return decision.scope+' · '+group.subject+'：'+decision.value+'。'+(chosen?citation(chosen):'');
+      }
+      if(group.status==='explicit_revision_in_source'){
+        const claim=group.claims[0];
+        return group.subject+'改为'+claim.revisedValue+'。'+citation(claim);
+      }
+      return group.subject+'的通知有出入，请先核对适用班级或批次。'+group.claims.map(citation).join('');
+    }).join('\n\n');
+    return {answer,sourceHistory:history.join('\n'),refs:refs.map(ref=>{
+      const claim=groups.flatMap(group=>group.claims).find(item=>item.ref===ref);
+      return claim?{...ref,citationAt:claim.at}:ref;
+    }),action:unresolved?{type:'review_temporal',groups}:{type:'none'},source:'local',tool:'temporal_sources'};
   }
   function assistantReviewTemporal(){
     const groups=agentDraft?.action?.type==='review_temporal'?agentDraft.action.groups:null;if(!groups?.length)throw Error('请先向助手询问“这件事后来改了吗”，再核对这次的通知来源');temporalReviewGroups=groups;
@@ -128,8 +147,8 @@
   }
   const semanticSearchBeforeAssistant=semanticAgentSearch;
   Object.assign(agentRagSynonyms,{开题:'开题报告 提交',汇报:'presentation 展示',改期:'延期 调整 改为'});
-  semanticAgentSearch=function(query){
-    const result=semanticSearchBeforeAssistant(query);result.temporal=assistantTemporalClaims(result);return result;
+  semanticAgentSearch=function(query,includeNotices=false){
+    const result=semanticSearchBeforeAssistant(query,includeNotices);result.temporal=assistantTemporalClaims(result);return result;
   };
   // Completion is an observed user marking, never a claim about work/sleep.
   let assistantSavedSources=null,assistantSavedDone=null,assistantPersistBusy=false;

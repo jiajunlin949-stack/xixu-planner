@@ -72,7 +72,7 @@
   function assistantSafeResult(result){
     // Store only portable source references and bounded excerpts, never token
     // maps, vectors, native handles or provider credentials.
-    const refs=(result.refs||[]).slice(0,12).map(ref=>({...Object.fromEntries(['id','documentId','chunkId','title','text','url','recordType','kind','action','date','sourceId','chunkStart','chunkEnd','sourceExcerpt','truncated','baseVersion','baseVersionHash'].filter(key=>ref[key]!==undefined).map(key=>[key,ref[key]])),reasons:Array.isArray(ref.reasons)?ref.reasons.slice(0,4).map(reason=>String(reason).slice(0,100)):[]}));
+    const refs=(result.refs||[]).slice(0,12).map(ref=>({...Object.fromEntries(['id','documentId','chunkId','title','text','url','recordType','kind','action','date','sourceId','chunkStart','chunkEnd','sourceExcerpt','truncated','baseVersion','baseVersionHash'].filter(key=>ref[key]!==undefined).map(key=>[key,ref[key]])),citationAt:ref.citationAt||ref.metadata?.sent_at||ref.metadata?.source_updated_at||(ref.recordType==='note'?ref.date:'')||'',reasons:Array.isArray(ref.reasons)?ref.reasons.slice(0,4).map(reason=>String(reason).slice(0,100)):[]}));
     return assistantClone({...result,refs,action:result.action||{type:'none'}});
   }
   function assistantPublishResult(request,result){
@@ -94,7 +94,7 @@
     const previousHistory=agentHistory.slice(),oldResult=agentConversationResults.get(effect.conversationId),oldMeta=agentPreferences.conversations?.[effect.conversationId],oldDraft=agentDraft;
     try{
       if(!agentHistory.some(item=>item.id===effect.messageId)){
-        const index=agentHistory.indexOf(user);agentHistory.splice(index+1,0,{id:effect.messageId,conversationId:effect.conversationId,role:'assistant',text:effect.result.answer,source:effect.result.source||'local',createdAt:effect.at,retrievalRefs:effect.result.refs||[],ticketId:work.id});
+        const index=agentHistory.indexOf(user);agentHistory.splice(index+1,0,{id:effect.messageId,conversationId:effect.conversationId,role:'assistant',text:effect.result.answer,source:effect.result.source||'local',createdAt:effect.at,retrievalRefs:effect.result.refs||[],...(effect.result.quickOverview?{quickOverview:true}:{}),...(effect.result.sourceHistory?{sourceHistory:effect.result.sourceHistory}:{}),ticketId:work.id});
       }
       agentConversationResults.set(effect.conversationId,assistantClone(effect.result));if(activeConversationId()===effect.conversationId)agentDraft=agentConversationResults.get(effect.conversationId);
       agentConversationMetadata()[effect.conversationId]={...oldMeta,updatedAt:effect.at};assistantRuntimeSave();

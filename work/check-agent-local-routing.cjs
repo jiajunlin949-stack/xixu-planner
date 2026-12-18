@@ -47,6 +47,14 @@ async function latest(page) { return (await saved(page)).agentHistory.at(-1).tex
   browser = await chromium.launch(launchOptions);
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === 'xixu-v1' && !window.__firstTaskSnapshot) {
+        const snapshot = JSON.parse(value);
+        if (snapshot.tasks?.length) window.__firstTaskSnapshot = snapshot;
+      }
+      return write.call(this, key, value);
+    };
     window.__routingAiCalls = 0;
     window.__routingKnowledgeCalls = 0;
     window.__routingPaired = true;
@@ -87,6 +95,13 @@ async function latest(page) { return (await saved(page)).agentHistory.at(-1).tex
   check('DDL date and clock remain exact', await page.locator('[data-agent-field="date"]').inputValue() === '2026-10-30' && await page.locator('[data-agent-field="time"]').inputValue() === '18:00');
   await page.locator('[data-action="agent-confirm"]').click();await savePlan(page);
   let state = await saved(page);
+  const firstCommit = await page.evaluate(() => window.__firstTaskSnapshot);
+  const intelligence = firstCommit.agentPreferences.intelligence;
+  const journal = intelligence.journal.at(-1);
+  const ticket = intelligence.orchestration.tickets.find(item => item.id === journal.ticketId);
+  check('first durable task snapshot already contains the final answer and receipt',
+    ticket?.status === 'completed' && ticket.result.receipt.id === firstCommit.tasks[0].id &&
+    firstCommit.agentHistory.find(item => item.id === ticket.resultMessageId)?.text === ticket.result.answer);
   check('confirmation writes one DDL with the correct date, clock and type', state.tasks.length === 1 && state.tasks[0].date === '2026-10-30' && state.tasks[0].time === '18:00' && state.tasks[0].type === 'homework');
   await undoPlan(page);
   check('DDL confirmation remains reversible', (await saved(page)).tasks.length === 0);

@@ -14,10 +14,27 @@ async function run(){
   await page.clock.setFixedTime(new Date('2026-09-20T10:00:00+08:00'));
   await page.addInitScript(value=>localStorage.setItem('xixu-v1',JSON.stringify(value)),seed());await page.goto('http://127.0.0.1:'+server.address().port);
 
+  const counter=page.locator('.xixu-task-count');
+  // Observe even a short transition without depending on Playwright's polling interval.
+  await page.evaluate(()=>{
+    window.countTransitions=[];
+    new MutationObserver(records=>{
+      for(const record of records)for(const node of record.addedNodes){
+        if(node.classList?.contains('xixu-count-overlay'))window.countTransitions.push(node.textContent);
+      }
+    }).observe(document.querySelector('#tide-main'),{childList:true,subtree:true});
+  });
   await page.locator('[data-toggle="task-today"]').check();
-  await page.locator('.xixu-complete-burst').waitFor();
-  await page.locator('.xixu-day-progress.xixu-cue-progress').waitFor();
-  assert.equal(await page.locator('.xixu-day-progress.xixu-cue-progress').count(),1);
+  assert.equal(await counter.getAttribute('data-count'),'0');
+  assert.deepEqual(await page.evaluate(()=>window.countTransitions),['10']);
+  await page.getByRole('button',{name:'撤销',exact:true}).click();
+  assert.equal(await counter.getAttribute('data-count'),'1');
+  assert.deepEqual(await page.evaluate(()=>window.countTransitions),['10','01']);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.locator('[data-toggle="task-today"]').check();
+  assert.equal(await counter.innerText(),'0');
+  assert.deepEqual(await page.evaluate(()=>window.countTransitions),['10','01']);
+  await page.emulateMedia({reducedMotion:'no-preference'});
 
   await page.locator('#tide-nav [data-page="add"]').click();await page.getByRole('button',{name:'添加每日任务'}).click();
   await page.locator('#tide-form [name="title"]').fill('新的舒适交互');await page.locator('#tide-form [name="date"]').fill('2026-09-20');await page.locator('#tide-form button[type="submit"]').click();
@@ -31,7 +48,13 @@ async function run(){
   await page.locator('.xixu-note-card').click();await page.getByRole('button',{name:'删除这条笔记'}).click();await page.locator('.xixu-motion-receipt.is-delete').waitFor();
   await page.getByRole('button',{name:'撤销'}).click();await page.locator('.xixu-note-card.xixu-cue-restore').waitFor();
 
-  await page.locator('#tide-nav [data-page="agenda"]').click();await page.getByRole('button',{name:/提交设计报告/}).click();await page.getByRole('button',{name:/安排今天/}).click();
+  await page.locator('#tide-nav [data-page="agenda"]').click();
+  await page.locator('[data-toggle="task-deadline"]').click();
+  assert.equal(await counter.getAttribute('data-count'),'0');
+  assert.equal(await page.evaluate(()=>window.countTransitions.at(-1)),'10');
+  await page.getByRole('button',{name:'撤销',exact:true}).click();
+  assert.equal(await counter.getAttribute('data-count'),'1');
+  await page.getByRole('button',{name:/提交设计报告/}).click();await page.getByRole('button',{name:/安排今天/}).click();
   await page.locator('.xixu-cue-snap').waitFor();
 
   await page.getByRole('button',{name:'返回'}).click();

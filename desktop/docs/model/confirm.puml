@@ -1,0 +1,61 @@
+@startuml
+actor 学生
+boundary Workbench
+control PlannerAgent
+control Interpreter
+control "Rule[4]" as Rules
+entity SQLiteStore
+database SQLite
+学生 -> Workbench: 输入中文安排、追问或检索
+activate Workbench
+Workbench -> PlannerAgent: advise(text)
+activate PlannerAgent
+PlannerAgent -> SQLiteStore: snapshot()
+activate SQLiteStore
+SQLiteStore --> PlannerAgent: Snapshot(version)
+deactivate SQLiteStore
+PlannerAgent -> Interpreter: parse(text, anchor)
+activate Interpreter
+Interpreter --> PlannerAgent: Request
+deactivate Interpreter
+loop 依次检查，返回第一个非空提案
+  PlannerAgent -> Rules: evaluate(Context)
+  activate Rules
+  Rules --> PlannerAgent: Proposal 或 None
+  deactivate Rules
+end
+PlannerAgent --> Workbench: Proposal（候选、依据、版本、令牌）
+deactivate PlannerAgent
+alt 查询、追问、模糊候选或用户放弃
+  Workbench --> 学生: 保持原状（零写库）
+else 用户显式确认
+  学生 -> Workbench: 点击确认
+  Workbench -> PlannerAgent: confirm(proposal)
+  activate PlannerAgent
+  PlannerAgent -> SQLiteStore: apply(proposal)
+  activate SQLiteStore
+  SQLiteStore -> SQLite: BEGIN IMMEDIATE
+  alt 请求标识与摘要均相同
+    SQLiteStore -> SQLite: 读取已有回执并结束事务
+  else 同标识对应不同内容（摘要不一致）
+    SQLiteStore -> SQLite: ROLLBACK (Stale)
+  else 快照版本已变化
+    SQLiteStore -> SQLite: ROLLBACK (Stale)
+  else 校验失败（无变化/冲突/约束）
+    SQLiteStore -> SQLite: ROLLBACK (Problem)
+  else 校验通过
+    SQLiteStore -> SQLite: 更新 event，递增 state.version，追加 journal
+    alt 所有操作成功
+      SQLiteStore -> SQLite: COMMIT
+    else 任一写入失败（含触发器异常）
+      SQLiteStore -> SQLite: ROLLBACK
+    end
+  end
+  SQLiteStore --> PlannerAgent: Receipt 或异常
+  deactivate SQLiteStore
+  PlannerAgent --> Workbench: 回执或刷新提示
+  deactivate PlannerAgent
+  Workbench --> 学生: 回读核对并展示结果
+end
+deactivate Workbench
+@enduml

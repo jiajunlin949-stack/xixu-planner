@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+.coverage*
+.ruff_cache/
+.pytest_cache/
+build/
+dist/
+*.db*
+*.sqlite*
+*.spec
+*.log
+*.backup.json
+*.pem
+.env

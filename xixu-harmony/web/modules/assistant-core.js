@@ -56,8 +56,10 @@
     existing?.remove();
     if(!assistantSheet)return;
     root.insertAdjacentHTML('beforeend',assistantSheetHtml());
-    root.querySelector('.xixu-assistant-overlay').dataset.sheetToken=assistantSheet.token;
-    if(globalThis.lucide)globalThis.lucide.createIcons({root:root.querySelector('.xixu-assistant-overlay')});
+    const overlay=root.lastElementChild;
+    overlay.dataset.sheetToken=assistantSheet.token;
+    if(!existing)revealSheet(overlay.querySelector('.xixu-assistant-sheet'));
+    if(globalThis.lucide)globalThis.lucide.createIcons({root:overlay});
   }
   function assistantShowSheet(title,html,kind='info'){
     if(assistantSheet&&['privacy','vision'].includes(assistantSheet.kind)&&assistantSheet.kind!==kind)throw Error('请先完成或关闭当前发送核对');
@@ -84,10 +86,11 @@
   function assistantValidate(schema,value,path='参数'){
     if(schema.type==='object'){
       if(!value||typeof value!=='object'||Array.isArray(value))throw Error(path+'必须是对象');
-      for(const key of schema.required||[])if(!(key in value))throw Error(path+'缺少 '+key);
+      for(const key of schema.required||[])if(!Object.hasOwn(value,key))throw Error(path+'缺少 '+key);
       for(const key of Object.keys(value)){if(!Object.prototype.hasOwnProperty.call(schema.properties||{},key))throw Error(path+'包含不支持的字段 '+key);assistantValidate(schema.properties[key],value[key],key)}
     }else if(schema.type==='string'){
-      if(typeof value!=='string'||schema.minLength!==undefined&&value.length<schema.minLength||schema.maxLength!==undefined&&value.length>schema.maxLength||schema.pattern&&!new RegExp(schema.pattern).test(value)||schema.format==='date'&&!validCalendarDate(value))throw Error(path+'格式不正确');
+      if(schema.format==='date'&&!validCalendarDate(value))throw Error(path+' 需要有效的日期，例如 2026-12-01');
+      if(typeof value!=='string'||schema.minLength!==undefined&&value.length<schema.minLength||schema.maxLength!==undefined&&value.length>schema.maxLength||schema.pattern&&!new RegExp(schema.pattern).test(value))throw Error(path+'格式不正确');
     }else if(schema.type==='integer'&&(!Number.isInteger(value)||schema.minimum!==undefined&&value<schema.minimum||schema.maximum!==undefined&&value>schema.maximum))throw Error(path+'不在允许范围内');
     if(schema.enum&&!schema.enum.includes(value))throw Error(path+'不在允许选项中');
     return value;
@@ -96,6 +99,8 @@
   function assistantTool(name,args,context={}){
     const definition=assistantTools.get(name);if(!definition)throw Error('不支持的工具');
     assistantValidate(definition.inputSchema,args);
+    if(args.date_from && args.date_to && args.date_from>args.date_to)throw Error('结束日期早于开始日期，请核对结束日期');
+    if(args.title!==undefined && !args.title.trim())throw Error('请补充事项标题');
     if(name==='recall_conversation')return {readOnly:true,messages:assistantRecallConversation(context.request,args)};
     if(name==='search_web')return {readOnly:true,type:'search_web',query:args.query,limit:args.limit||5};
     if(name==='search_notes')return {readOnly:true,refs:semanticAgentSearch(args.query).filter(ref=>!args.date_from||String(ref.date||'')>=args.date_from).filter(ref=>!args.date_to||String(ref.date||'')<=args.date_to).slice(0,args.limit||5)};
@@ -178,6 +183,50 @@
     const action=assistantTool(name,args);delete state.pendingSlots[conversation];
     return {answer:'已整理“'+next.title+'”。'+(!next.time&&next.type==='homework'?'截止时刻暂按 23:59 展示，请核对。':'请核对后确认加入。'),refs:[],action,tool:name,source:'local'};
   }
+  function assistantQuickOverview(query,day){
+    if(schoolUpdateQuestion(query))return schoolUpdateAnswer();
+    const today=query==='看看我今天的课程和待办';
+    if(!today&&query!=='看看我最近有哪些 DDL，先做什么比较好')return null;
+    const rows=[];
+    function add(title,date,time,ref,end=''){
+      rows.push({title,date,time,ref,end});
+    }
+    if(today){
+      for(const {lesson} of lessonsOnDate(day,{includeRescheduledOut:false})){
+        const subject=course(lesson.course);
+        if(subject)add(subject.name,day,lessonStart(lesson),{id:subject.id,title:subject.name,action:'course',recordType:'course',kind:'课程'},lessonEnd(lesson));
+      }
+    }
+    const last=addDays(day,6);
+    for(const task of tasks){
+      if(task.done)continue;
+      const ref={id:task.id,title:task.title,action:'task-detail',recordType:'task',kind:types[task.type]};
+      if(today){
+        const sessions=(task.sessions||[]).filter(s=>s.date===day&&!s.done);
+        for(const session of sessions)add(task.title+' · 分段安排',day,session.time,ref);
+        if(task.date===day||task.plan===day&&!sessions.length)
+          add(task.title,day,task.date===day?task.time:'',ref);
+      }else if(task.type==='homework'&&task.date&&task.date<=last){
+        add(task.title,task.date,task.time,ref);
+      }
+    }
+    rows.sort((a,b)=>a.date.localeCompare(b.date)||(a.time||'99:99').localeCompare(b.time||'99:99'));
+    const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+    const next=today?rows.find(row=>row.end?row.end>clock:row.time&&row.time>=clock):null;
+    const limit=12,selected=rows.slice(0,limit);
+    if(next&&!selected.includes(next))selected[limit-1]=next;
+    const refs=selected.map(row=>({...row.ref,date:row.date,text:row.title}));
+    const lines=selected.map((row,index)=>{
+      const when=today?(row.time||'时间待定'):row.date.slice(5)+(row.time?' '+row.time:'');
+      const status=row===next?(row.end&&row.time<=clock?'正在上课 · ':'接下来 · '):!today&&(row.date<day||row.date===day&&row.time&&row.time<clock)?'已过期 · ':'';
+      return status+when+'  '+row.title+' ['+(index+1)+']';
+    });
+    if(next){const i=selected.indexOf(next);lines.unshift(lines.splice(i,1)[0]);}
+    const title=today?'今天的安排':'未来 7 天与逾期未完成的作业';
+    const answer=rows.length?title+'（'+rows.length+' 项）\n'+lines.join('\n')+(rows.length>limit?'\n这里显示 '+limit+' 项，完整列表可在日程中查看。':''):
+      today?'今天没有待办或课程安排。':'未来 7 天没有待交作业，也没有逾期未完成的作业。';
+    return {answer,refs,source:'local',action:{type:'none'},tool:'get_schedule',quickOverview:true};
+  }
   function localAgentCommand(query,conversationId=activeConversationId()){return assistantRuleCommand(query,conversationId)||assistantScheduleAnswer(query)||localAgentNoteCommand(query)}
   function assistantScheduleAnswer(query){
     if(!/安排|日程|课|空闲|有空|冲突|足球|踢球/.test(query)||!(agentReadQuestion(query)||/能不能|可以|(?:我想|想去|能去).*(?:足球|踢球)/.test(query)))return null;
@@ -216,7 +265,9 @@
       after.tasks.push({id,type:item.type,title:item.title,course:linked?.id||'',date:item.date,time:item.time,plan:item.plan,repeat:item.repeat,reminders:item.reminders,note:item.note,done:false,estimateMinutes:0,sessions:[],images:[],durationMinutes:Number(action.durationMinutes)||0});
     }else if(action.type==='tool_update_event'){
       const target=after.tasks.find(item=>item.id===action.taskId);if(!target||assistantStable(target)!==action.base)throw Error('事项已发生变化，请重新查询后修改。');
-      const patch=action.patch;for(const field of ['title','date','time','note'])if(field in patch)target[field]=patch[field];if(patch.duration_minutes!==undefined)target.durationMinutes=patch.duration_minutes;
+      const patch=action.patch;assistantValidate(assistantTools.get('update_event').inputSchema,patch);
+      if(patch.task_id!==target.id || patch.title!==undefined&&!patch.title.trim())throw Error('请核对修改目标及标题');
+      for(const field of ['title','date','time','note'])if(field in patch)target[field]=patch[field];if(patch.duration_minutes!==undefined)target.durationMinutes=patch.duration_minutes;
     }else if(action.type==='create_note'){
       const now=new Date().toISOString();if(!String(action.text||'').trim()||action.text.length>50000)throw Error('笔记正文为空或超限');after.notes.unshift({id:uid(),title:action.title||'新笔记',text:action.text,category:action.category||categorizeMemory(action.text),course:'',createdAt:now,updatedAt:now,images:[]});destination='notes';
     }else if(['complete_task','plan_task','append_note','delete_task','delete_note','delete_course'].includes(action.type)){
@@ -245,14 +296,22 @@
     plan.applying=false;
     if(assistantStable(assistantRows())!==assistantStable(plan.before))throw Error('预览后资料已改变，请关闭后重新核对。');
     const state=assistantState(),entry={id:uid(),at:new Date().toISOString(),kind:plan.action.type,deltas:plan.deltas,rolledBackAt:''};
+    const work=plan.draft?.ticketId && assistantEngine.state().tickets.find(ticket=>ticket.id===plan.draft.ticketId);
+    const reply=work && agentHistory.find(message=>message.id===work.resultMessageId && String(message.conversationId||'default')===work.conversationId);
+    const originalReply=reply?.text;
     const previous=assistantClone(state),receipt={page:plan.destination,label:'查看已保存的安排',id:plan.deltas.find(item=>item.collection==='tasks'&&item.after)?.id||'',icon:'calendar-check'};
     try{
       assistantRestoreRows(plan.after);state.journal.push(entry);
       if(plan.commitmentId){const candidate=state.commitments.find(item=>item.id===plan.commitmentId);if(candidate){candidate.status='recorded';candidate.matchedTaskId=receipt.id;entry.commitmentId=candidate.id}}
       const trace=state.traces.find(item=>item.id===plan.draft?.traceId);if(trace){trace.confirmed=true;trace.outcome='confirmed'}
       assistantSettlePlanTicket(plan.draft?.ticketId,receipt);
+      if(reply){
+        const saved=state.orchestration.tickets.find(ticket=>ticket.id===work.id);
+        reply.text=saved.result.answer;
+        entry.ticketId=work.id;
+      }
       const raw=JSON.stringify(snapshot());checkData(JSON.parse(raw),false);storageWrite(raw);lastSaved=raw;saveError.hidden=true;
-    }catch(error){assistantRestoreRows(plan.before);agentPreferences.intelligence=previous;throw error}
+    }catch(error){if(reply)reply.text=originalReply;assistantRestoreRows(plan.before);agentPreferences.intelligence=previous;throw error}
     if(plan.draft?.ticketId)assistantUpdatePlanMessage(plan);
     else if(plan.draft&&agentDraft===plan.draft){agentCommitReceipt(plan.destination,'查看已保存的安排',receipt.id,'calendar-check');updateAgentAnswer('已按核对内容保存，可以在变更记录中追溯或撤回。')}
     queueDelightCue('agent-commit',{destination:plan.destination,from:plan.from,label:'已保存'});

@@ -1,0 +1,6 @@
+-r requirements-rerank.txt
+docling-parse>=7.28,<8
+pypdfium2>=4.30,<6
+Pillow>=11
+sentence-transformers[image]==6.2.0
+transformers>=5.4,<6

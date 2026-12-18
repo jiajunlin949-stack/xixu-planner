@@ -24,13 +24,13 @@ let browser;
 const checks = [];
 function check(label, condition) { assert.ok(condition, label); checks.push(label); }
 async function openAgent(page) { await page.locator('.tide-settings-fab').click(); await page.locator('[data-action="agent-open"]').click(); }
-async function openDrawer(page, width) { if (width < 760) await page.locator('[data-action="agent-open-drawer"]').click(); }
+async function openDrawer(page, width) { if (width < 840) await page.locator('[data-action="agent-open-drawer"]').click(); }
 async function select(page, id, width) { await openDrawer(page, width); await page.locator('[data-action="agent-select-conversation"][data-id="' + id + '"]').click(); }
 async function settle(page) { await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))); }
 async function state(page) { return page.evaluate(() => JSON.parse(localStorage.getItem('xixu-v1'))); }
 
 async function runCase(width) {
-  const context = await browser.newContext({ viewport: { width, height: 844 }, timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce', hasTouch: width < 760, isMobile: width < 760 });
+  const context = await browser.newContext({ viewport: { width, height: 844 }, timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce', hasTouch: width < 840, isMobile: width < 840 });
   await context.addInitScript(value => {
     if (!localStorage.getItem('xixu-v1')) localStorage.setItem('xixu-v1', JSON.stringify(value));
     window.__workspacePayloads = [];
@@ -48,7 +48,7 @@ async function runCase(width) {
     check(width + ': no horizontal overflow', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     const bounds = await p.locator('#xixu-agent-form').boundingBox();
     check(width + ': composer stays inside the viewport', bounds.y >= 0 && bounds.y + bounds.height <= 845);
-    if (width < 760) {
+    if (width < 840) {
       await openDrawer(p, width); check(width + ': drawer opens with accessible dialog', await p.getByRole('dialog', { name: '对话列表' }).isVisible());
       await p.locator('.xixu-agent-library').focus();await p.keyboard.press('Tab');
       check(width + ': Tab stays within the drawer', await p.locator('.xixu-agent-drawer-close').evaluate(el => el === document.activeElement));
@@ -70,16 +70,16 @@ async function runCase(width) {
     const row = p.locator('.xixu-agent-session').filter({ has: p.locator('[data-action="agent-select-conversation"][data-id="' + freshId + '"]') });
     await row.locator('summary').click(); await row.getByRole('button', { name: '重命名', exact: true }).click();
     await p.getByRole('textbox', { name: '对话名称' }).fill('研究与日程'); await p.locator('#xixu-agent-name-form button[type=submit]').click();
-    if (width < 760) await p.locator('.xixu-agent-drawer-close').click();
+    if (width < 840) await p.locator('.xixu-agent-drawer-close').click();
     check(width + ': renamed conversation persists', (await state(p)).agentPreferences.conversations[freshId].title === '研究与日程');
     await p.locator('[name="question"]').fill('综合分析研究想法，先不要修改资料'); await p.getByRole('button', { name: '发送', exact: true }).click();
     await p.waitForFunction(() => window.__workspacePayloads.length === 1);
     await select(p, 'old', width); await p.locator('[name="question"]').fill('等待时仍可以编辑另一段对话的草稿');
-    await p.evaluate(() => window.__workspaceReply('这条迟到回复只属于研究与日程。')); await settle(p);
-    check(width + ': delayed response does not appear in another conversation', !await p.locator('.xixu-agent-history').innerText().then(text => text.includes('这条迟到回复只属于研究与日程。')));
+    await p.evaluate(() => window.__workspaceReply('这条迟到回复只属于研究与日程[1]。')); await settle(p);
+    check(width + ': delayed response does not appear in another conversation', !await p.locator('.xixu-agent-history').innerText().then(text => text.includes('这条迟到回复只属于研究与日程')));
     check(width + ': delayed response does not overwrite current draft', await p.locator('[name="question"]').inputValue() === '等待时仍可以编辑另一段对话的草稿');
-    await select(p, freshId, width); check(width + ': delayed response is preserved in its origin conversation', (await p.locator('.xixu-agent-history').innerText()).includes('这条迟到回复只属于研究与日程。'));
-    const reply = (await state(p)).agentHistory.find(item => item.text === '这条迟到回复只属于研究与日程。');
+    await select(p, freshId, width); check(width + ': delayed response is preserved in its origin conversation', (await p.locator('.xixu-agent-history').innerText()).includes('这条迟到回复只属于研究与日程'));
+    const reply = (await state(p)).agentHistory.find(item => item.text === '这条迟到回复只属于研究与日程[1]。');
     check(width + ': retrieval sources are stored as small snapshots', reply.retrievalRefs.length > 0 && !JSON.stringify(reply.retrievalRefs).includes('tokenWeights'));
     await p.locator('.xixu-agent-refs summary').click(); check(width + ': retrieved note offers the original source', await p.getByRole('button', { name: '打开原文：研究想法' }).isVisible());
     await p.locator('[name="question"]').fill('重载后仍在这里的草稿'); await p.locator('[data-action="back"]').click();

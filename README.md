@@ -4,13 +4,13 @@
 
 [![持续集成](https://github.com/jiajunlin949-stack/xixu-planner/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jiajunlin949-stack/xixu-planner/actions/workflows/ci.yml)
 
-**面向 HarmonyOS 的本地优先个人 Agent：把课表、DDL 和生活资料，变成有出处、可核对的行动。**
+**面向 HarmonyOS 和 Windows 的本地优先个人 Agent：把课表、DDL 和生活资料，变成有出处、可核对的行动。**
 
 汐序将课程、会议、作业截止、备忘录和碎片记录放进同一个工作空间。明确的安排先在本机处理；需要更多信息时，再按需使用个人电脑知识库或用户配置的模型。Agent 从导入资料中发现事项、查找历史通知、提出日程修改，并把来源和前后变化交给用户核对。
 
-`ArkTS / ArkWeb` · `JavaScript` · `FastAPI` · `SQLite / FTS5` · `RRF / Rerank` · `JSON Schema` · `SSE`
+`ArkTS / ArkWeb` · `JavaScript` · `Python / PySide6` · `FastAPI` · `SQLite / FTS5` · `RRF / Rerank` · `JSON Schema` · `SSE`
 
-**可复现验证**：[45项网页回归、35项电脑端本地测试、50条合成路由用例](docs/VALIDATION_STATUS.md)。
+[鸿蒙应用](xixu-harmony/) · [Windows 离线工作台](desktop/README.md) · [电脑知识库服务](companion/README.md) · [回归测试与评测](docs/VALIDATION_STATUS.md)
 
 [技术亮点](#核心工程能力) · [Agent 流程](#agent-工作流) · [技术栈](#技术栈) · [演示](#五分钟演示) · [快速开始](#快速开始) · [代码导航](#代码导航)
 
@@ -152,6 +152,17 @@ node work/serve-native-preview.cjs
 
 浏览器打开 `http://127.0.0.1:8767/`。网页适合展示界面与本机规则，原生文件、模型、OCR 和系统提醒通过手机桥接运行。
 
+### Windows 离线工作台
+
+在 Windows x64 上安装 Python 3.12 后，从仓库根目录执行以下命令。首次运行会联网安装依赖，之后可以离线使用。
+
+```powershell
+cd desktop
+.\Start.cmd --demo
+```
+
+先问“明天 14 点开会行不行”，再说“那就按建议时间安排小组讨论”。工作台会沿用刚才找到的空档，等你确认后再写入日程。演示空间与个人数据隔离。[运行与打包说明](desktop/README.md)
+
 ### 个人电脑与 HarmonyOS
 
 - [电脑扩展配置、配对与导入](companion/README.md)
@@ -161,6 +172,7 @@ node work/serve-native-preview.cjs
 
 | 入口 | 阅读重点 |
 | --- | --- |
+| [桌面 Agent](desktop/xixu/agent/) / [本机存储](desktop/xixu/store.py) | 意图识别、空档建议、离线检索和事务提交 |
 | [assistant-engine.js](xixu-harmony/web/modules/assistant-engine.js) | 准入、授权、任务状态、执行批次、交付回执与确认准备 |
 | [assistant-runtime.js](xixu-harmony/web/modules/assistant-runtime.js) | 运行队列、上下文、取消、前台监督和来源接入 |
 | [assistant-results.js](xixu-harmony/web/modules/assistant-results.js) | 消息绑定、编辑草稿、结果交付与恢复 |

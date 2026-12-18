@@ -1,6 +1,6 @@
 {
   "apiType": "stageMode",
-  "buildOption": {},
+  "buildOption": { "sourceOption": { "workers": ["./src/main/ets/workers/VoiceDecode.ets"] } },
   "targets": [
     {
       "name": "default"

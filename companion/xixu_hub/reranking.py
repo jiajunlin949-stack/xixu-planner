@@ -1,4 +1,5 @@
 """Optional, local-only CrossEncoder. No model download or remote inference."""
+import json
 import math
 import os
 import threading
@@ -12,13 +13,14 @@ class Reranker:
         configured = model_path or os.getenv('XIXU_RERANKER_PATH', '')
         self.path = Path(configured).expanduser().resolve() if configured else None
         self.model = None
+        self.model_label = 'Horizon 多语精排' if self.path and 'horizon' in str(self.path).lower() else '本地精排'
         self.lock = threading.RLock()
         self.warning = ''
 
     def public(self):
         return {'configured': self.path is not None, 'loaded': self.model is not None,
                 'backend': 'local-cross-encoder' if self.model is not None else 'token-coverage-title-v1',
-                'warning': self.warning, 'downloads_models': False}
+                'model_label': self.model_label if self.path else '', 'warning': self.warning, 'downloads_models': False}
 
     def rank(self, query, rows, scores, limit=5, budget=5000):
         candidates = rows[:20]
@@ -34,7 +36,12 @@ class Reranker:
                                               local_files_only=True, trust_remote_code=False,
                                               token=False, model_kwargs={'use_safetensors': True})
                 # The score is only a ranking signal, never a calibrated probability.
-                pairs = [(query, row['title'] + '\n' + row['text']) for row in candidates]
+                pairs = []
+                for row in candidates:
+                    # Disambiguate similar notices using their actual source, not import order.
+                    meta = json.loads(row.get('metadata') or '{}') if isinstance(row.get('metadata'), str) else row.get('metadata') or {}
+                    source = ' '.join(str(meta[k])[:120] for k in ('conversation_name', 'sent_at_local', 'sender_name') if meta.get(k))
+                    pairs.append((query, '\n'.join(filter(None, (row['title'], source, row['text'])))))
                 values = self.model.predict(pairs, batch_size=4, show_progress_bar=False, convert_to_numpy=True)
                 values = [float(value) for value in values]
                 if len(values) != len(candidates) or not all(math.isfinite(value) for value in values):

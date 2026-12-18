@@ -1,0 +1,14 @@
+description: 汐序 Agent 中文合成回归
+prompts:
+  - file://prompt.js
+providers:
+  - ollama:chat:qwen2.5:7b
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://grade.js
+tests:
+  - vars: {caseId: date-change}
+  - vars: {caseId: venue}
+  - vars: {caseId: query-only}
+  - vars: {caseId: insufficient}

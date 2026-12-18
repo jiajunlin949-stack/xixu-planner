@@ -1,6 +1,8 @@
 [
   "data-reminders.js",
   "course-ocr.js",
+  "attachment-viewer.js",
+  "school-timetable.js",
   "ai-assistant.js",
   "home.js",
   "productivity.js",
@@ -16,7 +18,9 @@
   "assistant-core.js",
   "assistant-intelligence.js",
   "assistant-engine.js",
+  "model-messages.js",
   "assistant-network.js",
+  "model-settings.js",
   "assistant-runtime.js",
   "assistant-results.js",
   "assistant-workbench.js",

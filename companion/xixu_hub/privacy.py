@@ -1,6 +1,7 @@
 """One-use, short-lived approval binds owner, model config and current sources."""
 import hashlib
 import json
+import os
 import re
 import secrets
 import threading
@@ -22,6 +23,43 @@ class RedactionPolicy:
     def __init__(self, directory):
         self.path, self.lock = Path(directory) / 'privacy-terms.json', threading.RLock()
 
+        self.entity_path = os.getenv('XIXU_GLINER_PATH', '').strip()
+        self.entity_model = None
+        self.entity_lock = threading.Lock()
+
+    def mask_names(self, text):
+        if not self.entity_path or not text.strip():
+            return text
+        try:
+            with self.entity_lock:
+                if self.entity_model is None:
+                    from gliner import GLiNER
+                    path = Path(self.entity_path).expanduser()
+                    if not path.is_dir():
+                        raise ValueError('缺少模型目录')
+                    self.entity_model = GLiNER.from_pretrained(str(path.resolve()), local_files_only=True)
+                # Overlap windows so names split at a window edge are seen in context.
+                spans = []
+                for start in range(0, len(text), 180):
+                    part = text[start:start + 220]
+                    for entity in self.entity_model.predict_entities(part, ['person'], threshold=0.72):
+                        a, b = entity['start'], entity['end']
+                        if 0 <= a < b <= len(part):
+                            spans.append((start + a, start + b))
+                    if start + 220 >= len(text):
+                        break
+            merged = []
+            for a, b in sorted(spans):
+                if merged and a < merged[-1][1]:
+                    merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+                else:
+                    merged.append((a, b))
+            for a, b in reversed(merged):
+                text = text[:a] + '[姓名已隐藏]' + text[b:]
+            return text
+        except Exception as exc:
+            raise ValueError('已启用的本地人名识别不可用，请检查 GLiNER 模型目录和依赖。') from exc
+
     def terms(self):
         with self.lock:
             return json.loads(self.path.read_text('utf-8')).get('terms', []) if self.path.exists() else []
@@ -40,7 +78,7 @@ class RedactionPolicy:
         value = str(text)
         for term in sorted(self.terms(), key=len, reverse=True):
             value = value.replace(term, '[已隐藏]')
-        return redact(value)
+        return self.mask_names(redact(value))
 
 
 def fingerprint(config):
@@ -54,19 +92,20 @@ class Approvals:
         self.store, self.lock, self.tickets = store, threading.RLock(), {}
 
     def prepare(self, owner, config, query, sources, local_context, temporal):
+        # Only redacted, visible source fields are ever offered to the model.
+        visible = [{'index': i + 1, 'title': self.redact(source['title']), 'text': '原始时间：' + self.redact(source.get('metadata', {}).get('sent_at') or source.get('metadata', {}).get('source_updated_at') or '未知') + '\n' + self.redact(source['text'])} for i, source in enumerate(sources)]
+        prepared = {'question': self.redact(query), 'sources': visible,
+                    'local_context': [self.redact(text) for text in local_context],
+                    'destination': config.get('base_url', ''), 'model': config.get('model', ''),
+                    'warning': '自动打码不能保证识别所有姓名或敏感信息，请逐段核对。',
+                    'temporal': temporal, 'expires_in': 300}
         with self.lock:
             current = time.monotonic()
             self.tickets = {key: value for key, value in self.tickets.items() if value['expires'] > current}
             if len(self.tickets) >= 128:
                 raise ValueError('待确认请求过多，请稍后重试。')
             ticket = secrets.token_hex(16)
-            # Only redacted, visible source fields are ever offered to the model.
-            visible = [{'index': i + 1, 'title': self.redact(source['title']), 'text': '原始时间：' + self.redact(source.get('metadata', {}).get('sent_at') or source.get('metadata', {}).get('source_updated_at') or '未知') + '\n' + self.redact(source['text'])} for i, source in enumerate(sources)]
-            prepared = {'ticket': ticket, 'question': self.redact(query), 'sources': visible,
-                        'local_context': [self.redact(text) for text in local_context],
-                        'destination': config.get('base_url', ''), 'model': config.get('model', ''),
-                        'warning': '自动打码不能保证识别所有姓名或敏感信息，请逐段核对。',
-                        'temporal': temporal, 'expires_in': 300}
+            prepared['ticket'] = ticket
             self.tickets[ticket] = {'owner': owner, 'config': fingerprint(config), 'sources': sources,
                                     'prepared': prepared, 'expires': current + 300}
             return prepared

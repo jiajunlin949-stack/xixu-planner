@@ -1,5 +1,17 @@
 # 汐序个人知识库服务
 
+## 查找截图和 PDF 原页
+
+1. 在手机选择「设置 → 电脑扩展 → 同步备忘录与原件」，核对资料并确认。页面索引只读取已同步笔记引用的原件。
+2. 在电脑服务的 Python 环境安装 `docling-parse>=7.28,<8`、`Pillow` 和 `pypdfium2` 即可检索 PDF 文字、打开对应页。
+3. 要用自然语言查图片，在 `companion` 目录安装 `python -m pip install -r requirements-pages.txt`。从 [IBM 官方模型页](https://huggingface.co/ibm-granite/granite-embedding-748m-vision-r2) 获取包含自定义模型代码的完整快照，核对来源后将 `XIXU_GRANITE_PATH` 指向本地快照目录，重启服务。更换模型版本时使用新的目录名。应用按需在电脑上加载模型。
+4. 在电脑管理页选择「更新页面索引」，完成后输入关键词或图片描述。手机端可对 Agent 说「找截图，上面写了答辩需要带的材料」，核对发送至个人电脑的查询后，点开来源看原页。手机仅可打开本设备已同步且版本仍有效的页面。
+5. 要对普通文字检索启用 [Horizon 多语精排](https://huggingface.co/Horizon-Labs/multilingual-reranker-base)，安装 `requirements-rerank.txt` 并设置 `XIXU_RERANKER_PATH` 为其完整本地模型目录。排名输入包含标题、正文及已有的群名、发言者和发送时间。
+
+## 手机离线听写
+
+点聊天输入框的麦克风。第一次从 [SenseVoice 2024-07-17 模型目录](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/main) 下载并同时选中 `model.int8.onnx` 和 `tokens.txt`。再次点击开始录音，也可按住麦克风说话。点击停止、长按后松手或达到 30 秒后，识别文字会进入原对话的草稿。录音和识别均在手机进行。
+
 与手机协同的可选电脑服务：将主动导入的笔记与聊天资料保存在本机，通过带来源的检索、分块同步和核对后的模型请求连接到汐序。
 
 **SQLite 权威正文 · SHA-256 原件 · FTS5 / RRF · 可选 Chroma / Milvus · 多模型协议 · HTTPS 配对**
@@ -106,3 +118,11 @@ Chroma 使用本机持久化目录；Milvus 通过 `XIXU_MILVUS_URI` 配置服�
 ```
 
 测试覆盖解析身份、原件、事务回滚、同步与来源版本、并发配对，以及三类模型协议。数据与结果见 [工程验证](../docs/VALIDATION_STATUS.md)，整体任务链见 [Agent 架构](../docs/SUPER_AGENT_ADAPTATION.md)。
+
+## 发送前核对与搜索
+
+在电脑管理页的「联网搜索工具」选择 Brave Search 并保存密钥，或选择已运行的本机 SearXNG 并填写端口。SearXNG 的 `settings.yml` 需在 `search.formats` 中启用 `json`。手机会显示搜索目的地，电脑的隐藏词表若再次改变搜索词，会把新词交回用户确认。自建搜索仍会把确认过的词交给实例配置的搜索引擎。[SearXNG 搜索接口](https://docs.searxng.org/dev/search_api.html)
+
+默认打码覆盖带标签的姓名与编号、电话、邮箱和自定义隐藏词。需要识别正文里的姓名时，在电脑服务的 Python 环境安装 `gliner`，将 `XIXU_GLINER_PATH` 指向已准备好的完整本地模型目录，再重启电脑服务。识别结果可在发送预览中逐段修改。已配置的模型加载失败时，汐序会提示检查配置并停止本次发送。[GLiNER 多语言模型卡](https://huggingface.co/urchade/gliner_multi-v2.1)
+
+诊断页可查看单次电脑请求的召回、精排和总耗时。流式请求收到第一段回答文字后，还会记录首段文字耗时。耗时记录仅保存在电脑本机。
